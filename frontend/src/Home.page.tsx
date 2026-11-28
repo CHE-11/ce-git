@@ -363,7 +363,7 @@ export function HomePage() {
           label: `AI commit with prompt ${slot}`,
           group: "AI" as const,
           keywords: prompt,
-          disabled: busy || workspace.generating || !hasRepos || dirtyCount === 0,
+          disabled: busy || workspace.generating || workspace.generatingBox || !hasRepos || dirtyCount === 0,
           run: () => workspace.startAiForDirty(slot),
         },
       ];
@@ -377,7 +377,7 @@ export function HomePage() {
         repoCount={workspace.repos.length}
         prompts={workspace.commitPrompts}
         busy={busy}
-        generating={workspace.generating}
+        generating={workspace.generating || workspace.generatingBox}
         discovering={workspace.discovering}
         showLabels={workspace.toolbarLabels}
         onOpenAppSettings={() => setSettingsTab("app")}
@@ -467,7 +467,7 @@ export function HomePage() {
           commitPrompts={workspace.commitPrompts}
           selectedPrompt={workspace.selectedPrompt}
           busy={busy}
-          generating={workspace.generating}
+          generating={workspace.generatingActive}
           openaiReady={workspace.openaiReady}
           onCommitMessage={workspace.setCommitMessage}
           onCommitDescription={workspace.setCommitDescription}

@@ -193,6 +193,7 @@ export function useWorkspace() {
   const [gitReady, setGitReady] = useState(true);
   const [openaiReady, setOpenaiReady] = useState<boolean | null>(null);
   const [generating, setGenerating] = useState(false);
+  const [generatingPaths, setGeneratingPaths] = useState<string[]>([]);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiAction, setAiAction] = useState<"commit" | "push" | "refresh" | null>(null);
   const [aiPushPhase, setAiPushPhase] = useState<"idle" | "running" | "done">("idle");
@@ -243,7 +244,9 @@ export function useWorkspace() {
     message: "",
     description: "",
   });
-  const draftTouchRef = useRef(0);
+  const draftRevRef = useRef<Record<string, number>>({});
+  const generateTokenRef = useRef<Record<string, number>>({});
+  const generateEpochRef = useRef(0);
   const aiRunRef = useRef(0);
 
   const repos = useMemo(() => trees.flatMap((node) => collectRepos(node)), [trees]);
@@ -1555,7 +1558,7 @@ export function useWorkspace() {
       setError("Enter a commit message.");
       return;
     }
-    draftTouchRef.current += 1;
+    bumpDraftRev(activePath);
     logGeneration.current += 1;
     beginWork("commit");
     setError(null);
@@ -1578,18 +1581,24 @@ export function useWorkspace() {
     return prompts[promptSlot(selectedPrompt) - 1]?.trim() ?? "";
   };
 
+  const bumpDraftRev = (path: string) => {
+    const key = commitKey(path);
+    draftRevRef.current[key] = (draftRevRef.current[key] ?? 0) + 1;
+  };
+
   const generateIntoBox = async (path: string, prompt = activePrompt()) => {
-    const touch = draftTouchRef.current;
+    const key = commitKey(path);
+    const epoch = generateEpochRef.current;
+    const token = (generateTokenRef.current[key] ?? 0) + 1;
+    generateTokenRef.current[key] = token;
+    const rev = draftRevRef.current[key] ?? 0;
     interactionEpoch.current += 1;
-    activePathRef.current = path;
-    selectedPathsRef.current = [path];
-    setActivePath(path);
-    setSelectedPaths([path]);
-    setGenerating(true);
+    setGeneratingPaths((current) => (current.includes(key) ? current : [...current, key]));
     setError(null);
+    const stillCurrent = () => generateEpochRef.current === epoch && generateTokenRef.current[key] === token;
     try {
       const generated = await generateCommitMessage(path, prompt);
-      if (draftTouchRef.current !== touch) {
+      if (!stillCurrent() || (draftRevRef.current[key] ?? 0) !== rev) {
         return;
       }
       writeSaved(path, generated.subject, generated.description);
@@ -1599,9 +1608,14 @@ export function useWorkspace() {
         setCommitDescription(generated.description);
       }
     } catch (caught) {
+      if (!stillCurrent()) {
+        return;
+      }
       setError(messageOf(caught));
     } finally {
-      setGenerating(false);
+      if (stillCurrent()) {
+        setGeneratingPaths((current) => current.filter((item) => item !== key));
+      }
     }
   };
 
@@ -1690,11 +1704,11 @@ export function useWorkspace() {
       return;
     }
     for (const draft of chosen) {
+      bumpDraftRev(draft.path);
       writeSaved(draft.path, draft.message, draft.description);
     }
     const path = activePathRef.current;
     if (path && chosen.some((draft) => pathEquals(draft.path, path))) {
-      draftTouchRef.current += 1;
       const saved = readSaved(path);
       const message = saved?.message ?? "";
       const description = saved?.description ?? "";
@@ -1770,7 +1784,8 @@ export function useWorkspace() {
 
   const clearCommitDrafts = () => {
     aiRunRef.current += 1;
-    draftTouchRef.current += 1;
+    generateEpochRef.current += 1;
+    setGeneratingPaths([]);
     savedCommitsRef.current = {};
     commitDraftRef.current = { path: activePathRef.current, message: "", description: "" };
     setCommitMessage("");
@@ -1802,8 +1817,10 @@ export function useWorkspace() {
     stashes,
     commitMessage,
     setCommitMessage: (message: string) => {
-      draftTouchRef.current += 1;
       const path = activePathRef.current;
+      if (path) {
+        bumpDraftRev(path);
+      }
       const sameDraft = path !== null && commitDraftRef.current.path !== null && pathEquals(commitDraftRef.current.path, path);
       const description = sameDraft ? commitDraftRef.current.description : path ? (readSaved(path)?.description ?? "") : "";
       commitDraftRef.current = { path, message, description };
@@ -1815,8 +1832,10 @@ export function useWorkspace() {
     },
     commitDescription,
     setCommitDescription: (description: string) => {
-      draftTouchRef.current += 1;
       const path = activePathRef.current;
+      if (path) {
+        bumpDraftRev(path);
+      }
       const sameDraft = path !== null && commitDraftRef.current.path !== null && pathEquals(commitDraftRef.current.path, path);
       const message = sameDraft ? commitDraftRef.current.message : path ? (readSaved(path)?.message ?? "") : "";
       commitDraftRef.current = { path, message, description };
@@ -1851,6 +1870,8 @@ export function useWorkspace() {
       applyAiSettings(await aiSettings());
     },
     generating,
+    generatingBox: generatingPaths.length > 0,
+    generatingActive: activePath !== null && generatingPaths.some((key) => pathEquals(key, activePath)),
     aiOpen,
     aiAction,
     aiPushPhase,

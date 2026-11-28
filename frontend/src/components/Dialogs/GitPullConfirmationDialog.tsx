@@ -77,6 +77,9 @@ export function GitPullConfirmationDialog({
   }
 
   function close() {
+    if (phase === "running") {
+      return;
+    }
     if (phase === "confirm") {
       onClose();
       return;
@@ -104,7 +107,7 @@ export function GitPullConfirmationDialog({
       title={running ? "Pulling repositories" : phase === "done" ? "Pull finished" : "Pull repositories"}
       open={open}
       onClose={close}
-      onEnter={running || working ? undefined : phase === "done" ? (finishedClean ? onHide : undefined) : () => void confirm()}
+      onEnter={running ? onHide : working ? undefined : phase === "done" ? (finishedClean ? onHide : undefined) : () => void confirm()}
     >
       {phase === "confirm" ? (
         <p id="pull-confirm-copy" className="text-sm text-zinc-300">
@@ -203,7 +206,7 @@ export function GitPullConfirmationDialog({
           <Button id="pull-confirm-hide" variant="ghost" onClick={onHide} title="Hide this window. The pull keeps running.">
             <span id="pull-confirm-hide-label">Hide</span>
             <kbd id="pull-confirm-hide-shortcut" className="rounded border border-zinc-700 bg-zinc-950 px-1 font-mono text-[10px] text-zinc-500">
-              Esc
+              Enter
             </kbd>
           </Button>
         ) : (

@@ -60,6 +60,9 @@ export function GitPushConfirmationDialog({
   }
 
   function close() {
+    if (phase === "running") {
+      return;
+    }
     if (phase === "confirm") {
       onClose();
       return;
@@ -73,7 +76,7 @@ export function GitPushConfirmationDialog({
       title={running ? "Pushing repositories and gists" : phase === "done" ? "Push finished" : "Push repositories and gists"}
       open={open}
       onClose={close}
-      onEnter={running ? undefined : phase === "done" ? onHide : () => void confirm()}
+      onEnter={running || phase === "done" ? onHide : () => void confirm()}
     >
       {phase === "confirm" ? (
         <p id="push-confirm-copy" className="text-sm text-zinc-300">
@@ -101,7 +104,7 @@ export function GitPushConfirmationDialog({
           <Button id="push-confirm-hide" variant="ghost" onClick={onHide} title="Hide this window. The push keeps running.">
             <span id="push-confirm-hide-label">Hide</span>
             <kbd id="push-confirm-hide-shortcut" className="rounded border border-zinc-700 bg-zinc-950 px-1 font-mono text-[10px] text-zinc-500">
-              Esc
+              Enter
             </kbd>
           </Button>
         ) : (

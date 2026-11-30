@@ -4,6 +4,7 @@ import { repoGraph } from "../../lib/git-client";
 import { GRAPH_COLUMN_WIDTH, GRAPH_GUTTER, graphColumnCount, layoutGraph } from "../../lib/git-graph";
 import { useResizableWidth } from "../../lib/use-resizable-width";
 import { PaneResizer } from "../PaneResizer";
+import { CommitContextMenu, type CommitActionKind, type CommitActionRequest } from "./CommitContextMenu";
 import { GitGraphDetails } from "./GitGraphDetails";
 import { GitGraphTree } from "./GitGraphTree";
 
@@ -12,8 +13,19 @@ const PAGE = 150;
 type GitGraphProps = {
   path: string;
   refreshToken: string;
+  branch: string | null;
+  changedCount: number;
+  untrackedCount: number;
+  busy: boolean;
   onFilesRestored: () => void | Promise<void>;
   onBranchMoved: () => void | Promise<void>;
+  onUncommit: () => void;
+};
+
+type CommitMenu = {
+  commit: GraphCommit;
+  x: number;
+  y: number;
 };
 
 function errorText(reason: unknown) {
@@ -29,7 +41,7 @@ function matches(commit: GraphCommit, needle: string) {
   return commit.refs.some((ref) => ref.name.toLowerCase().includes(needle));
 }
 
-export function GitGraph({ path, refreshToken, onFilesRestored, onBranchMoved }: GitGraphProps) {
+export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCount, busy, onFilesRestored, onBranchMoved, onUncommit }: GitGraphProps) {
   const treePane = useResizableWidth({
     storageKey: "ce-git.git-graph-width",
     defaultWidth: 520,
@@ -43,6 +55,8 @@ export function GitGraph({ path, refreshToken, onFilesRestored, onBranchMoved }:
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const [menu, setMenu] = useState<CommitMenu | null>(null);
+  const [request, setRequest] = useState<CommitActionRequest | null>(null);
   const [loadedPath, setLoadedPath] = useState(path);
 
   if (loadedPath !== path) {
@@ -52,7 +66,14 @@ export function GitGraph({ path, refreshToken, onFilesRestored, onBranchMoved }:
     setError(null);
     setQuery("");
     setSelectedHash(null);
+    setMenu(null);
+    setRequest(null);
   }
+
+  const requestAction = (hash: string, kind: CommitActionKind) => {
+    setSelectedHash(hash);
+    setRequest((current) => ({ hash, kind, nonce: (current?.nonce ?? 0) + 1 }));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -103,11 +124,39 @@ export function GitGraph({ path, refreshToken, onFilesRestored, onBranchMoved }:
           onQuery={setQuery}
           selectedHash={selected?.hash ?? null}
           onSelect={setSelectedHash}
+          onContextMenu={(commit, x, y) => {
+            setSelectedHash(commit.hash);
+            setMenu({ commit, x, y });
+          }}
           onLoadMore={() => setLimit((current) => current + PAGE)}
         />
         <PaneResizer id="git-graph-resizer" label="Resize commit graph" resizable={treePane} />
       </aside>
-      <GitGraphDetails path={path} commit={selected} head={graph?.head ?? null} onFilesRestored={onFilesRestored} onBranchMoved={onBranchMoved} />
+      <GitGraphDetails
+        path={path}
+        commit={selected}
+        head={graph?.head ?? null}
+        branch={branch}
+        changedCount={changedCount}
+        untrackedCount={untrackedCount}
+        busy={busy}
+        request={request}
+        onFilesRestored={onFilesRestored}
+        onBranchMoved={onBranchMoved}
+        onUncommit={onUncommit}
+      />
+      {menu ? (
+        <CommitContextMenu
+          commit={menu.commit}
+          isHead={graph?.head === menu.commit.hash}
+          branch={branch}
+          busy={busy}
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          onAction={(kind) => requestAction(menu.commit.hash, kind)}
+        />
+      ) : null}
     </section>
   );
 }

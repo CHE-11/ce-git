@@ -83,6 +83,8 @@ type ChangedFilesProps = {
   onRestoreStash: (id: string) => void;
   onApplyStash: (id: string) => void;
   onDropStash: (id: string) => void;
+  onRestoreAllStashes: () => void;
+  onDropAllStashes: () => void;
 };
 
 type FileMenu = {
@@ -158,6 +160,8 @@ export function ChangedFiles({
   onRestoreStash,
   onApplyStash,
   onDropStash,
+  onRestoreAllStashes,
+  onDropAllStashes,
 }: ChangedFilesProps) {
   const [width, setWidth] = useState(readStoredWidth);
   const [dragging, setDragging] = useState(false);
@@ -453,11 +457,11 @@ export function ChangedFiles({
       </button>
       <div id="changed-files-body" className="flex min-h-0 flex-1 flex-col">
       {changesOpen && files.length === 0 ? (
-        <p id="changed-files-empty" className="px-3 text-sm text-zinc-500">
+        <p id="changed-files-empty" className="pb-3 text-sm text-zinc-500 text-center">
           Working tree clean
         </p>
       ) : changesOpen && visibleFiles.length === 0 ? (
-        <p id="changed-files-search-empty" className="px-3 text-sm text-zinc-500">
+        <p id="changed-files-search-empty" className="pb-3 text-sm text-zinc-500 text-center">
           No files match “{searchQuery}”.
         </p>
       ) : changesOpen ? (
@@ -532,11 +536,13 @@ export function ChangedFiles({
           onSelect={onSelectStash}
           onSelectFile={onSelectStashFile}
           open={stashesOpen}
-          fill={!changesOpen}
+          fill={!changesOpen || visibleFiles.length === 0}
           onToggle={() => setStashesOpen((open) => !open)}
           onRestore={onRestoreStash}
           onApply={onApplyStash}
           onDrop={onDropStash}
+          onRestoreAll={onRestoreAllStashes}
+          onDropAll={onDropAllStashes}
         />
       ) : null}
       </div>

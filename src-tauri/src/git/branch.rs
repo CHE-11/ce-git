@@ -235,7 +235,7 @@ fn has_commits(repo: &Path) -> bool {
     git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok()
 }
 
-fn ref_exists(repo: &Path, refname: &str) -> bool {
+pub(super) fn ref_exists(repo: &Path, refname: &str) -> bool {
     git(repo, &["show-ref", "--verify", "--quiet", refname]).is_ok()
 }
 
@@ -263,7 +263,7 @@ fn git_path_exists(repo: &Path, name: &str) -> bool {
     !relative.is_empty() && repo.join(relative).exists()
 }
 
-fn branch_name(repo: &Path, name: &str) -> Result<String, String> {
+pub(super) fn branch_name(repo: &Path, name: &str) -> Result<String, String> {
     let name = clean_branch_name(name)?;
     let canonical = git(repo, &["check-ref-format", "--branch", &name])
         .map_err(|_| "That branch name is not valid.".to_string())?;
@@ -302,7 +302,7 @@ fn plausible_branch_name(name: &str) -> bool {
         .all(|ch| !ch.is_control() && !ch.is_whitespace() && !matches!(ch, '~' | '^' | ':' | '?' | '*' | '['))
 }
 
-fn friendly_git_error(error: String) -> String {
+pub(super) fn friendly_git_error(error: String) -> String {
     let lower = error.to_ascii_lowercase();
     if lower.contains("would be overwritten")
         || lower.contains("please commit your changes or stash")

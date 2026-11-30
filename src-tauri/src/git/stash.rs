@@ -7,6 +7,7 @@ use serde::Serialize;
 use super::changes::checked_relative;
 use super::command::git;
 use super::diff::{UI_DIFF_LIMIT, ensure_repo, truncate_text};
+use super::undo::{DroppedStash, UndoRecord, record_undo};
 
 const PULL_STASH_MARK: &str = "ce-git pull";
 
@@ -121,6 +122,100 @@ pub fn drop_stash(repo: &Path, id: &str) -> Result<(), String> {
         clear_pull_start(repo);
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BulkStashResult {
+    pub done: u32,
+    pub skipped: u32,
+    pub failed_id: Option<String>,
+    pub error: Option<String>,
+}
+
+/// Pop every stash, oldest first. Stops at the first one that cannot go back cleanly.
+pub fn restore_all_stashes(repo: &Path) -> Result<BulkStashResult, String> {
+    ensure_repo(repo)?;
+    let entries = list_stashes(repo)?;
+    let mut result = BulkStashResult {
+        done: 0,
+        skipped: 0,
+        failed_id: None,
+        error: None,
+    };
+    for entry in entries.iter().rev() {
+        if entry.pull {
+            result.skipped += 1;
+            continue;
+        }
+        if let Err(error) = git(repo, &["stash", "pop", &entry.id]) {
+            result.failed_id = Some(entry.id.clone());
+            result.error = Some(format!(
+                "“{}” touches files that already have changes, so it was kept. {error}",
+                entry.message
+            ));
+            break;
+        }
+        if entry.message.contains(PULL_STASH_MARK) {
+            clear_pull_start(repo);
+        }
+        result.done += 1;
+    }
+    Ok(result)
+}
+
+/// Delete every stash. The undo step keeps their commits so they can be put back.
+pub fn drop_all_stashes(repo: &Path) -> Result<BulkStashResult, String> {
+    ensure_repo(repo)?;
+    let entries = list_stashes(repo)?;
+    let mut dropped = Vec::new();
+    let mut skipped = 0;
+    for entry in entries.iter().rev() {
+        if entry.pull {
+            skipped += 1;
+            continue;
+        }
+        let hash = git(repo, &["rev-parse", "--verify", &entry.id])?.trim().to_string();
+        dropped.push((entry.clone(), hash));
+    }
+    let mut result = BulkStashResult {
+        done: 0,
+        skipped,
+        failed_id: None,
+        error: None,
+    };
+    if dropped.is_empty() {
+        return Ok(result);
+    }
+    let count = dropped.len();
+    let mut record = UndoRecord::new(
+        "drop-stashes",
+        if count == 1 {
+            "Discarded 1 stash".to_string()
+        } else {
+            format!("Discarded {count} stashes")
+        },
+    );
+    record.dropped_stashes = dropped
+        .iter()
+        .map(|(entry, hash)| DroppedStash {
+            hash: hash.clone(),
+            message: entry.message.clone(),
+        })
+        .collect();
+    record_undo(repo, &record)?;
+    for (entry, _) in &dropped {
+        if let Err(error) = git(repo, &["stash", "drop", &entry.id]) {
+            result.failed_id = Some(entry.id.clone());
+            result.error = Some(error);
+            break;
+        }
+        if entry.message.contains(PULL_STASH_MARK) {
+            clear_pull_start(repo);
+        }
+        result.done += 1;
+    }
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -523,9 +618,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::super::command::git;
+    use super::super::undo::undo_last_action;
     use super::{
-        apply_stash, drop_stash, keep_stash_file, list_stashes, parse_stash_list, show_stash,
-        stash_file_sides, stash_files, stash_paths,
+        apply_stash, drop_all_stashes, drop_stash, keep_stash_file, list_stashes, parse_stash_list,
+        restore_all_stashes, show_stash, stash_file_sides, stash_files, stash_paths,
     };
 
     fn scratch(name: &str) -> PathBuf {
@@ -623,6 +719,51 @@ mod tests {
         assert!(!pull[0].pull, "{}", pull[0].message);
         drop_stash(&root, "stash@{0}").unwrap();
         assert!(list_stashes(&root).unwrap().is_empty());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn restore_all_and_discard_all_with_undo() {
+        let root = scratch("stash-bulk");
+        init_repo(&root);
+        fs::write(root.join("a.txt"), "a\n").unwrap();
+        fs::write(root.join("b.txt"), "b\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-m", "initial"]);
+
+        fs::write(root.join("a.txt"), "a2\n").unwrap();
+        stash_paths(&root, &["a.txt".to_string()], "first").unwrap();
+        fs::write(root.join("b.txt"), "b2\n").unwrap();
+        stash_paths(&root, &["b.txt".to_string()], "second").unwrap();
+        assert_eq!(list_stashes(&root).unwrap().len(), 2);
+
+        let restored = restore_all_stashes(&root).unwrap();
+        assert_eq!(restored.done, 2);
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert_eq!(read(&root.join("a.txt")), "a2\n");
+        assert_eq!(read(&root.join("b.txt")), "b2\n");
+        assert!(list_stashes(&root).unwrap().is_empty());
+
+        stash_paths(&root, &["a.txt".to_string()], "first").unwrap();
+        stash_paths(&root, &["b.txt".to_string()], "second").unwrap();
+        fs::write(root.join("a.txt"), "blocking\n").unwrap();
+        let blocked = restore_all_stashes(&root).unwrap();
+        assert_eq!(blocked.done, 0);
+        assert_eq!(blocked.failed_id.as_deref(), Some("stash@{1}"));
+        assert_eq!(list_stashes(&root).unwrap().len(), 2);
+        run_git(&root, &["checkout", "--", "a.txt"]);
+
+        let before: Vec<String> = list_stashes(&root).unwrap().into_iter().map(|entry| entry.message).collect();
+        let dropped = drop_all_stashes(&root).unwrap();
+        assert_eq!(dropped.done, 2);
+        assert!(list_stashes(&root).unwrap().is_empty());
+
+        undo_last_action(&root).unwrap();
+        let after: Vec<String> = list_stashes(&root).unwrap().into_iter().map(|entry| entry.message).collect();
+        assert_eq!(after, before);
+        apply_stash(&root, "stash@{0}", true).unwrap();
+        assert_eq!(read(&root.join("b.txt")), "b2\n");
 
         let _ = fs::remove_dir_all(root);
     }

@@ -82,6 +82,8 @@ type RepoTreeProps = {
   onRemoveRepo: (path: string) => void;
   onDeleteFolder: (path: string) => void;
   onRestoreRemoved: () => void;
+  onMatchRemote: (path: string) => void;
+  onUndoLast: (path: string) => void;
   onAddRoot: () => void;
   filter: RepoTreeFilter | null;
   onFilter: (filter: RepoTreeFilter | null) => void;
@@ -200,6 +202,8 @@ export function RepoTree({
   onRemoveRepo,
   onDeleteFolder,
   onRestoreRemoved,
+  onMatchRemote,
+  onUndoLast,
   filter,
   onFilter,
   treeStyle,
@@ -639,6 +643,17 @@ export function RepoTree({
             }
             setPending({ kind: "delete", node: menu.node });
             setMenu(null);
+          }}
+          upstream={statuses[menu.node.path]?.upstream ?? null}
+          onMatchRemote={() => {
+            const path = menu.node.path;
+            setMenu(null);
+            onMatchRemote(path);
+          }}
+          onUndo={() => {
+            const path = menu.node.path;
+            setMenu(null);
+            onUndoLast(path);
           }}
           onClose={closeMenu}
         />

@@ -1,5 +1,5 @@
 import { Search, X } from "lucide-react";
-import type { GraphRef, RepoGraph } from "../../../../types/git";
+import type { GraphCommit, GraphRef, RepoGraph } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { GRAPH_COLUMN_WIDTH, GRAPH_GUTTER, GRAPH_ROW_HEIGHT, type GraphRow, type GraphStroke } from "../../lib/git-graph";
 import { absoluteTime, relativeTime } from "../../lib/time";
@@ -19,6 +19,7 @@ type GitGraphTreeProps = {
   onQuery: (query: string) => void;
   selectedHash: string | null;
   onSelect: (hash: string) => void;
+  onContextMenu: (commit: GraphCommit, x: number, y: number) => void;
   onLoadMore: () => void;
 };
 
@@ -65,6 +66,7 @@ export function GitGraphTree({
   onQuery,
   selectedHash,
   onSelect,
+  onContextMenu,
   onLoadMore,
 }: GitGraphTreeProps) {
   return (
@@ -142,6 +144,11 @@ export function GitGraphTree({
                 aria-pressed={pressed}
                 title={commit.subject}
                 onClick={() => onSelect(hash)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  onContextMenu(commit, event.clientX, event.clientY);
+                }}
                 className={cn("flex h-12 w-full min-w-0 items-center text-left hover:bg-zinc-900/70", pressed && "bg-zinc-800/80 hover:bg-zinc-800/80")}
               >
                 <svg

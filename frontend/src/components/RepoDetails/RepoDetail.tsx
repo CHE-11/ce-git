@@ -1,6 +1,6 @@
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, Loader2, RefreshCw, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AiPrompts, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource } from "../../../../types/git";
+import type { AiPrompts, LastCommit, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
 import type { EditorId } from "../../lib/editors";
 import { fileDiff, stashFileSides, stashFiles as listStashFiles } from "../../lib/git-client";
 import { patchForPath } from "../../lib/diff";
@@ -13,6 +13,7 @@ import { PublishDialog } from "../Dialogs/PublishDialog";
 import { DiffView } from "../DiffView";
 import { StashFileCompare } from "./ChangedFiles/StashFileCompare";
 import { GitGraph } from "../GitGraph/GitGraph";
+import { UndoBanner } from "../UndoBanner";
 
 function CommitCountBadge({ id, count, tone }: { id: string; count: number; tone: "pull" | "push" }) {
   if (count <= 0) {
@@ -68,11 +69,18 @@ type RepoDetailProps = {
   onRestoreStash: (id: string) => void;
   onApplyStash: (id: string) => void;
   onDropStash: (id: string) => void;
+  onRestoreAllStashes: () => void;
+  onDropAllStashes: () => void;
   onKeepStashFile: (id: string, path: string, source: StashKeepSource) => void;
   menuEditors: readonly EditorId[];
   graphOpen: boolean;
   onToggleGraph: () => void;
   onOpenBranches: () => void;
+  undo: UndoSummary | null;
+  onUndo: () => void;
+  headCommit: LastCommit | null;
+  onAmend: () => void;
+  onUncommit: () => void;
 };
 
 export function RepoDetail({
@@ -102,13 +110,24 @@ export function RepoDetail({
   onRestoreStash,
   onApplyStash,
   onDropStash,
+  onRestoreAllStashes,
+  onDropAllStashes,
   onKeepStashFile,
   menuEditors,
   graphOpen,
   onToggleGraph,
   onOpenBranches,
+  undo,
+  onUndo,
+  headCommit,
+  onAmend,
+  onUncommit,
 }: RepoDetailProps) {
   const files = diff?.files ?? [];
+  const untrackedCount = files.filter((file) => file.status === "untracked").length;
+  const changedCount = files.length - untrackedCount;
+  const [dismissedUndo, setDismissedUndo] = useState<string | null>(null);
+  const undoKey = undo ? `${undo.createdAt}:${undo.label}` : null;
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [stashId, setStashId] = useState<string | null>(null);
@@ -382,15 +401,21 @@ export function RepoDetail({
           </p>
         ) : null}
       </header>
+      {undo && undoKey !== dismissedUndo ? <UndoBanner undo={undo} busy={busy} onUndo={onUndo} onDismiss={() => setDismissedUndo(undoKey)} /> : null}
       {graphOpen ? (
         <GitGraph
           path={path}
           refreshToken={graphRefreshToken}
+          branch={status?.detached ? null : (status?.branch ?? null)}
+          changedCount={changedCount}
+          untrackedCount={untrackedCount}
+          busy={busy}
           onFilesRestored={async () => {
             await onRefresh();
             onToggleGraph();
           }}
           onBranchMoved={onRefresh}
+          onUncommit={onUncommit}
         />
       ) : (
         <>
@@ -420,6 +445,8 @@ export function RepoDetail({
                   onRestoreStash={onRestoreStash}
                   onApplyStash={onApplyStash}
                   onDropStash={onDropStash}
+                  onRestoreAllStashes={onRestoreAllStashes}
+                  onDropAllStashes={onDropAllStashes}
                 />
                 {stashId ? (
                   <StashFileCompare
@@ -459,6 +486,9 @@ export function RepoDetail({
             onPrompt={onSelectedPrompt}
             onGenerate={onGenerate}
             onCommit={onCommit}
+            headCommit={headCommit}
+            onAmend={onAmend}
+            onUncommit={onUncommit}
           />
         </>
       )}

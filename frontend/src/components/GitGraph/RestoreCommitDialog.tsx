@@ -1,13 +1,13 @@
 import { Button } from "../Button";
 import { Dialog } from "../Dialogs/Dialog";
 
-export type RestoreRequest = { kind: "files"; paths: string[] } | { kind: "tree" } | { kind: "branch" };
+export type RestoreRequest = { kind: "files"; paths: string[] } | { kind: "tree" } | { kind: "pick" };
 
 type RestoreCommitDialogProps = {
   request: RestoreRequest | null;
   hash: string;
   subject: string;
-  isHead: boolean;
+  branch: string | null;
   working: boolean;
   error: string | null;
   onClose: () => void;
@@ -18,19 +18,19 @@ function shortHash(hash: string) {
   return hash.slice(0, 7);
 }
 
-function title(request: RestoreRequest) {
-  if (request.kind === "branch") return "Move branch to this commit";
-  if (request.kind === "tree") return "Restore this commit";
+function title(request: RestoreRequest, branch: string | null) {
+  if (request.kind === "pick") return branch ? `Copy this commit onto ${branch}` : "Copy this commit onto the current branch";
+  if (request.kind === "tree") return "Undo this commit's changes";
   return request.paths.length === 1 ? "Restore this file" : "Restore these files";
 }
 
 function confirmLabel(request: RestoreRequest) {
-  if (request.kind === "branch") return "Move branch";
-  if (request.kind === "tree") return "Restore commit";
+  if (request.kind === "pick") return "Copy commit";
+  if (request.kind === "tree") return "Undo changes";
   return request.paths.length === 1 ? "Restore file" : `Restore ${request.paths.length} files`;
 }
 
-export function RestoreCommitDialog({ request, hash, subject, isHead, working, error, onClose, onConfirm }: RestoreCommitDialogProps) {
+export function RestoreCommitDialog({ request, hash, subject, branch, working, error, onClose, onConfirm }: RestoreCommitDialogProps) {
   const label = subject.trim() || "(no message)";
   const shown = request?.kind === "files" ? request.paths.slice(0, 8) : [];
   const hidden = request?.kind === "files" ? Math.max(0, request.paths.length - shown.length) : 0;
@@ -38,21 +38,20 @@ export function RestoreCommitDialog({ request, hash, subject, isHead, working, e
   return (
     <Dialog
       id="restore-commit-dialog"
-      title={request ? title(request) : "Restore"}
+      title={request ? title(request, branch) : "Restore"}
       open={request !== null}
       onClose={working ? () => undefined : onClose}
       onEnter={working || !request ? undefined : onConfirm}
     >
-      {request?.kind === "branch" ? (
+      {request?.kind === "pick" ? (
         <p id="restore-commit-dialog-copy" className="text-sm wrap-break-word text-zinc-300">
-          {isHead
-            ? `${shortHash(hash)} is already the tip of this branch. Uncommitted changes will be discarded so the files match “${label}”.`
-            : `The current branch will point at ${shortHash(hash)}, “${label}”. Later commits that are only on this branch drop off it, and uncommitted changes are discarded.`}
+          The changes from {shortHash(hash)}, “{label}”, are added to {branch ?? "the current branch"} as a new commit. If they clash with this branch, nothing changes and you are told why. You
+          can undo this afterwards.
         </p>
       ) : request?.kind === "tree" ? (
         <p id="restore-commit-dialog-copy" className="text-sm wrap-break-word text-zinc-300">
-          The changes from {shortHash(hash)}, “{label}”, will be undone and left uncommitted in the working tree. The branch stays where it is. Later commits stay. Commit or stash uncommitted edits that overlap
-          those changes first.
+          The changes from {shortHash(hash)}, “{label}”, will be reversed and left uncommitted in the working tree. History stays as it is. Commit or stash uncommitted edits that overlap those
+          changes first.
         </p>
       ) : (
         <p id="restore-commit-dialog-copy" className="text-sm wrap-break-word text-zinc-300">
@@ -82,13 +81,7 @@ export function RestoreCommitDialog({ request, hash, subject, isHead, working, e
         <Button id="restore-commit-dialog-cancel" variant="ghost" onClick={onClose} disabled={working}>
           <span id="restore-commit-dialog-cancel-label">Cancel</span>
         </Button>
-        <Button
-          id="restore-commit-dialog-confirm"
-          variant={request?.kind === "branch" ? "destructive" : "primary"}
-          autoFocus
-          disabled={working || !request}
-          onClick={onConfirm}
-        >
+        <Button id="restore-commit-dialog-confirm" variant="primary" autoFocus disabled={working || !request} onClick={onConfirm}>
           <span id="restore-commit-dialog-confirm-label">{working ? "Working…" : request ? confirmLabel(request) : "Restore"}</span>
           {working ? null : (
             <kbd id="restore-commit-dialog-confirm-shortcut" className="rounded border border-zinc-700 bg-zinc-950 px-1 font-mono text-[10px] text-zinc-500">

@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, ChevronDown, FolderInput, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Ellipsis, FolderInput, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { StashEntry, StashFile } from "../../../../../types/git";
 import { cn } from "../../../lib/cn";
@@ -22,6 +22,8 @@ type StashListProps = {
   onRestore: (id: string) => void;
   onApply: (id: string) => void;
   onDrop: (id: string) => void;
+  onRestoreAll: () => void;
+  onDropAll: () => void;
 };
 
 type StashMenu = {
@@ -34,6 +36,12 @@ type PendingStash = {
   stash: StashEntry;
   action: "restore" | "drop";
 };
+
+type BulkAction = "restore-all" | "drop-all";
+
+function stashCount(count: number) {
+  return `${count} ${count === 1 ? "stash" : "stashes"}`;
+}
 
 const PULL_TITLE = "This stash belongs to a pull in progress.";
 
@@ -64,10 +72,16 @@ export function StashList({
   onRestore,
   onApply,
   onDrop,
+  onRestoreAll,
+  onDropAll,
 }: StashListProps) {
   const [menu, setMenu] = useState<StashMenu | null>(null);
   const [pending, setPending] = useState<PendingStash | null>(null);
+  const [bulkMenu, setBulkMenu] = useState<{ x: number; y: number } | null>(null);
+  const [bulk, setBulk] = useState<BulkAction | null>(null);
   const pullLocked = menu?.stash.pull ?? false;
+  const unlocked = stashes.filter((stash) => !stash.pull).length;
+  const lockedNote = unlocked < stashes.length ? " The stash that belongs to a pull in progress is skipped." : "";
 
   return (
     <section
@@ -79,24 +93,42 @@ export function StashList({
         !open && "mt-auto shrink-0",
       )}
     >
-      <button
-        id="stashes-toggle"
-        type="button"
-        aria-expanded={open}
-        aria-controls="stashes-list"
-        onClick={onToggle}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold tracking-wide text-zinc-500 uppercase hover:text-zinc-300"
-      >
-        <ChevronDown
-          id="stashes-toggle-chevron"
-          aria-hidden="true"
-          className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")}
-        />
-        <span id="stashes-title">Stashes</span>
-        <span id="stashes-count" className="text-zinc-600">
-          {stashes.length}
-        </span>
-      </button>
+      <div id="stashes-header" className="flex items-center pr-2">
+        <button
+          id="stashes-toggle"
+          type="button"
+          aria-expanded={open}
+          aria-controls="stashes-list"
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold tracking-wide text-zinc-500 uppercase hover:text-zinc-300"
+        >
+          <ChevronDown
+            id="stashes-toggle-chevron"
+            aria-hidden="true"
+            className={cn("size-3.5 shrink-0 transition-transform", !open && "-rotate-90")}
+          />
+          <span id="stashes-title">Stashes</span>
+          <span id="stashes-count" className="text-zinc-600">
+            {stashes.length}
+          </span>
+        </button>
+        <button
+          id="stashes-actions"
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={bulkMenu !== null}
+          aria-label="Actions for all stashes"
+          title="Restore or discard every stash at once"
+          disabled={busy || unlocked === 0}
+          onClick={(event) => {
+            const rect = event.currentTarget.getBoundingClientRect();
+            setBulkMenu({ x: rect.left, y: rect.bottom + 2 });
+          }}
+          className="rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-zinc-200 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Ellipsis id="stashes-actions-glyph" className="size-3.5" aria-hidden="true" />
+        </button>
+      </div>
       {open ? (
       <ul id="stashes-list" className="min-h-0 flex-1 overflow-auto pb-2">
         {stashes.map((stash) => {
@@ -235,6 +267,59 @@ export function StashList({
           />
         </ContextMenu>
       ) : null}
+      {bulkMenu ? (
+        <ContextMenu id="stashes-actions-menu" label="Actions for all stashes" x={bulkMenu.x} y={bulkMenu.y} onClose={() => setBulkMenu(null)}>
+          <ContextMenuItem
+            id="stashes-actions-restore-all"
+            icon={<ArchiveRestore id="stashes-actions-restore-all-glyph" aria-hidden="true" />}
+            label="Restore all"
+            title="Put every stash back into your files, oldest first, and remove them from the list"
+            disabled={busy || unlocked === 0}
+            onClick={() => {
+              setBulkMenu(null);
+              setBulk("restore-all");
+            }}
+          />
+          <ContextMenuSeparator id="stashes-actions-separator" />
+          <ContextMenuItem
+            id="stashes-actions-drop-all"
+            icon={<Trash2 id="stashes-actions-drop-all-glyph" aria-hidden="true" />}
+            label="Discard all"
+            title="Delete every stash. Undo can bring them back."
+            danger
+            disabled={busy || unlocked === 0}
+            onClick={() => {
+              setBulkMenu(null);
+              setBulk("drop-all");
+            }}
+          />
+        </ContextMenu>
+      ) : null}
+      <ActionConfirmDialog
+        id="stashes-restore-all-dialog"
+        title="Restore all stashes"
+        copy={`Put ${stashCount(unlocked)} back into your files, oldest first? Each one is removed from the list once it is back. If one touches a file that already has changes, it stops there and keeps the rest.${lockedNote}`}
+        confirmLabel="Restore all"
+        open={bulk === "restore-all"}
+        onClose={() => setBulk(null)}
+        onConfirm={() => {
+          setBulk(null);
+          onRestoreAll();
+        }}
+      />
+      <ActionConfirmDialog
+        id="stashes-drop-all-dialog"
+        title="Discard all stashes"
+        copy={`Delete ${stashCount(unlocked)} without restoring them? You can still get them back with Undo right after.${lockedNote}`}
+        confirmLabel="Discard all"
+        confirmTone="destructive"
+        open={bulk === "drop-all"}
+        onClose={() => setBulk(null)}
+        onConfirm={() => {
+          setBulk(null);
+          onDropAll();
+        }}
+      />
       <ActionConfirmDialog
         id="stash-restore-dialog"
         title="Restore stash"

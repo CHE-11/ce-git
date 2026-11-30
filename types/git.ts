@@ -72,6 +72,32 @@ export interface StashPatch {
   truncated: boolean;
 }
 
+export interface BulkStashResult {
+  done: number;
+  skipped: number;
+  /** The stash that stopped the run, when one did. */
+  failedId: string | null;
+  error: string | null;
+}
+
+/** What to do with uncommitted work before the branch moves. */
+export type DirtyChoice = "stash" | "discard";
+
+export interface UndoSummary {
+  action: string;
+  label: string;
+  createdAt: number;
+}
+
+export interface LastCommit {
+  hash: string;
+  message: string;
+  /** A remote branch already has this commit, so changing it needs a force push. */
+  pushed: boolean;
+  /** It has exactly one parent. */
+  canUncommit: boolean;
+}
+
 export interface StashFile {
   path: string;
   previousPath?: string | null;

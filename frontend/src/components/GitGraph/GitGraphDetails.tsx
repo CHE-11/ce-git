@@ -1,25 +1,37 @@
-import { Search, Undo2, X } from "lucide-react";
+import { CopyPlus, GitBranchPlus, History, Search, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { CommitDiff, GraphCommit } from "../../../../types/git";
+import type { CommitDiff, DirtyChoice, GraphCommit } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { patchForPath } from "../../lib/diff";
 import { statusMark } from "../../lib/file-status";
-import { commitDiff, resetToCommit, restoreCommit } from "../../lib/git-client";
+import { branchFromCommit, cherryPick, commitDiff, goToCommit, restoreCommit } from "../../lib/git-client";
 import { absoluteTime } from "../../lib/time";
 import { domId } from "../../lib/tree";
 import { useResizableWidth } from "../../lib/use-resizable-width";
 import { Button } from "../Button";
+import { ActionConfirmDialog } from "../Dialogs/ActionConfirmDialog";
+import { DirtyWorkDialog } from "../Dialogs/DirtyWorkDialog";
 import { DiffView } from "../DiffView";
 import { PaneResizer } from "../PaneResizer";
+import type { CommitActionRequest } from "./CommitContextMenu";
 import { RestoreCommitDialog, type RestoreRequest } from "./RestoreCommitDialog";
+import { StartBranchDialog } from "./StartBranchDialog";
 
 type GitGraphDetailsProps = {
   path: string;
   commit: GraphCommit | null;
   head: string | null;
+  branch: string | null;
+  changedCount: number;
+  untrackedCount: number;
+  busy: boolean;
+  request: CommitActionRequest | null;
   onFilesRestored: () => void | Promise<void>;
   onBranchMoved: () => void | Promise<void>;
+  onUncommit: () => void;
 };
+
+type CommitDialog = "go-back" | "branch" | "uncommit";
 
 type LoadedDiff = {
   key: string;
@@ -45,7 +57,19 @@ function messageBody(message: string) {
   return message.slice(newline + 1).trim();
 }
 
-export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchMoved }: GitGraphDetailsProps) {
+export function GitGraphDetails({
+  path,
+  commit,
+  head,
+  branch,
+  changedCount,
+  untrackedCount,
+  busy,
+  request,
+  onFilesRestored,
+  onBranchMoved,
+  onUncommit,
+}: GitGraphDetailsProps) {
   const filesPane = useResizableWidth({
     storageKey: "ce-git.commit-files-width",
     defaultWidth: 256,
@@ -62,6 +86,8 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
   const [working, setWorking] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<CommitDialog | null>(null);
+  const [handledRequest, setHandledRequest] = useState<number | null>(null);
   const [selectionKey, setSelectionKey] = useState(key);
 
   if (selectionKey !== key) {
@@ -70,8 +96,17 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
     setQuery("");
     setChecked([]);
     setPending(null);
+    setDialog(null);
     setActionError(null);
     setNotice(null);
+  }
+
+  if (request && commit && request.hash === commit.hash && request.nonce !== handledRequest) {
+    setHandledRequest(request.nonce);
+    setActionError(null);
+    if (request.kind === "restore") setPending({ kind: "tree" });
+    else if (request.kind === "pick") setPending({ kind: "pick" });
+    else setDialog(request.kind);
   }
 
   useEffect(() => {
@@ -109,9 +144,43 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
   const someVisibleChecked = visiblePaths.some((filePath) => checked.includes(filePath));
   const isHead = commit !== null && head === commit.hash;
 
-  function openRestore(request: RestoreRequest) {
+  function openRestore(next: RestoreRequest) {
     setActionError(null);
-    setPending(request);
+    setPending(next);
+  }
+
+  function openDialog(next: CommitDialog) {
+    setActionError(null);
+    setDialog(next);
+  }
+
+  async function runDialog(work: () => Promise<unknown>) {
+    setWorking(true);
+    setActionError(null);
+    try {
+      await work();
+      setDialog(null);
+    } catch (reason: unknown) {
+      setActionError(errorText(reason));
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  function confirmGoBack(choice: DirtyChoice | null) {
+    if (!commit) return;
+    void runDialog(async () => {
+      await goToCommit(path, commit.hash, choice);
+      await onBranchMoved();
+    });
+  }
+
+  function confirmBranch(name: string) {
+    if (!commit) return;
+    void runDialog(async () => {
+      setNotice(await branchFromCommit(path, name, commit.hash));
+      await onBranchMoved();
+    });
   }
 
   function toggleChecked(filePath: string) {
@@ -134,10 +203,9 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
     setWorking(true);
     setActionError(null);
     try {
-      if (pending.kind === "branch") {
-        await resetToCommit(path, commit.hash);
+      if (pending.kind === "pick") {
+        await cherryPick(path, commit.hash);
         setPending(null);
-        setNotice(`This branch now points at ${commit.hash.slice(0, 7)}.`);
         await onBranchMoved();
       } else if (pending.kind === "tree") {
         await restoreCommit(path, commit.hash, null);
@@ -195,30 +263,67 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
         ) : null}
         <div id="git-graph-details-actions" className="mt-2 flex flex-wrap gap-1.5">
           <Button
-            id="restore-repo"
-            variant="secondary"
-            size="xs"
-            disabled={working}
-            title="Undo this commit and leave the changes in the working tree. The branch stays where it is."
-            onClick={() => openRestore({ kind: "tree" })}
-          >
-            <Undo2 id="restore-repo-icon" className="size-3.5" />
-            <span id="restore-repo-label">Restore commit</span>
-          </Button>
-          <Button
             id="move-branch"
             variant="ghost"
             size="xs"
-            disabled={working}
-            title={isHead ? "Discard uncommitted changes so the files match this commit." : "Point the current branch at this commit and drop later commits on it."}
+            disabled={working || busy}
+            title={isHead ? "Discard uncommitted changes so the files match this commit." : "Move the current branch back to this commit. Later commits drop off it."}
             className="text-rose-300 hover:bg-rose-950/50 hover:text-rose-200"
-            onClick={() => openRestore({ kind: "branch" })}
+            onClick={() => openDialog("go-back")}
           >
-            <span id="move-branch-label">{isHead ? "Discard local changes" : "Move branch here"}</span>
+            <History id="move-branch-icon" className="size-3.5" />
+            <span id="move-branch-label">{isHead ? "Discard local changes" : "Go back to this commit"}</span>
           </Button>
+          <Button
+            id="restore-repo"
+            variant="secondary"
+            size="xs"
+            disabled={working || busy}
+            title="Reverse what this commit changed and leave the result uncommitted. History stays as it is."
+            onClick={() => openRestore({ kind: "tree" })}
+          >
+            <Undo2 id="restore-repo-icon" className="size-3.5" />
+            <span id="restore-repo-label">Undo its changes</span>
+          </Button>
+          <Button
+            id="branch-from-commit"
+            variant="secondary"
+            size="xs"
+            disabled={working || busy}
+            title="Make a new branch that starts at this commit and switch to it"
+            onClick={() => openDialog("branch")}
+          >
+            <GitBranchPlus id="branch-from-commit-icon" className="size-3.5" />
+            <span id="branch-from-commit-label">Start a branch here</span>
+          </Button>
+          {isHead ? (
+            <Button
+              id="uncommit-head"
+              variant="secondary"
+              size="xs"
+              disabled={working || busy}
+              title="Remove this commit and keep its changes as uncommitted files"
+              onClick={() => openDialog("uncommit")}
+            >
+              <Undo2 id="uncommit-head-icon" className="size-3.5" />
+              <span id="uncommit-head-label">Undo last commit</span>
+            </Button>
+          ) : (
+            <Button
+              id="cherry-pick-commit"
+              variant="secondary"
+              size="xs"
+              disabled={working || busy}
+              title="Add this commit's changes to the current branch as a new commit (cherry-pick)"
+              onClick={() => openRestore({ kind: "pick" })}
+            >
+              <CopyPlus id="cherry-pick-commit-icon" className="size-3.5" />
+              <span id="cherry-pick-commit-label">{branch ? `Copy onto ${branch}` : "Copy onto current branch"}</span>
+            </Button>
+          )}
         </div>
         <p id="git-graph-details-restore-hint" className="mt-1.5 text-xs text-zinc-500">
-          Restore undoes that commit and leaves the result uncommitted. Moving the branch drops the commits after this one.
+          Going back moves the branch to this commit. Undo its changes keeps history and reverses only this commit. Right-click any commit for the same actions.
         </p>
       </header>
       {notice ? (
@@ -385,13 +490,57 @@ export function GitGraphDetails({ path, commit, head, onFilesRestored, onBranchM
         request={pending}
         hash={commit.hash}
         subject={commit.subject}
-        isHead={isHead}
+        branch={branch}
         working={working}
         error={actionError}
         onClose={() => {
           if (!working) setPending(null);
         }}
         onConfirm={() => void confirmRestore()}
+      />
+      <DirtyWorkDialog
+        id="go-back-dialog"
+        open={dialog === "go-back"}
+        title={isHead ? "Discard local changes" : "Go back to this commit"}
+        copy={
+          isHead
+            ? `The files will match ${commit.hash.slice(0, 7)}, “${commit.subject.trim() || "(no message)"}”, again.`
+            : `${branch ?? "The current branch"} will move back to ${commit.hash.slice(0, 7)}, “${commit.subject.trim() || "(no message)"}”. Commits after it drop off this branch, and the files match that commit.`
+        }
+        confirmLabel={isHead ? "Discard changes" : "Go back"}
+        changed={changedCount}
+        untracked={untrackedCount}
+        working={working}
+        error={dialog === "go-back" ? actionError : null}
+        onClose={() => {
+          if (!working) setDialog(null);
+        }}
+        onConfirm={confirmGoBack}
+      />
+      {dialog === "branch" ? (
+        <StartBranchDialog
+          open
+          hash={commit.hash}
+          subject={commit.subject}
+          working={working}
+          error={actionError}
+          onClose={() => {
+            if (!working) setDialog(null);
+          }}
+          onConfirm={confirmBranch}
+        />
+      ) : null}
+      <ActionConfirmDialog
+        id="uncommit-dialog"
+        title="Undo last commit"
+        copy={`“${commit.subject.trim() || "(no message)"}” is removed from history. Its changes stay in your files as uncommitted work, so you can fix them and commit again.`}
+        confirmLabel="Undo commit"
+        open={dialog === "uncommit"}
+        onClose={() => setDialog(null)}
+        onConfirm={() => {
+          setDialog(null);
+          onUncommit();
+        }}
       />
     </section>
   );

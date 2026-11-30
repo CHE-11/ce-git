@@ -6,11 +6,13 @@ import type {
   AppRelease,
   AppSettings,
   BatchProgress,
+  BulkStashResult,
   CommitDiff,
   CommitRequest,
   CommitVerbosity,
   DirEntry,
   DirSearch,
+  DirtyChoice,
   FileChange,
   FilePatch,
   GeneratedCommit,
@@ -18,6 +20,7 @@ import type {
   GithubRepos,
   GistPublishOptions,
   GitSettings,
+  LastCommit,
   OpenAiModel,
   PublishOptions,
   RepoBranch,
@@ -32,6 +35,7 @@ import type {
   StashPatch,
   ThinkingMode,
   TreeNode,
+  UndoSummary,
 } from "../../../types/git";
 import type { EditorId } from "./editors";
 
@@ -311,12 +315,56 @@ export function discardChange(repo: string, path: string) {
   return invoke<void>("discard_change", { repo, path });
 }
 
+export function discardChanges(repo: string, paths: string[]) {
+  return invoke<void>("discard_changes", { repo, paths });
+}
+
 export function restoreCommit(repo: string, hash: string, paths: string[] | null) {
   return invoke<void>("restore_commit", { repo, hash, paths });
 }
 
-export function resetToCommit(repo: string, hash: string) {
-  return invoke<void>("reset_to_commit", { repo, hash });
+export function restoreAllStashes(repo: string) {
+  return invoke<BulkStashResult>("restore_all_stashes", { repo });
+}
+
+export function dropAllStashes(repo: string) {
+  return invoke<BulkStashResult>("drop_all_stashes", { repo });
+}
+
+export function lastCommit(repo: string) {
+  return invoke<LastCommit | null>("last_commit", { repo });
+}
+
+export function goToCommit(repo: string, hash: string, dirty: DirtyChoice | null) {
+  return invoke<string>("go_to_commit", { repo, hash, dirty });
+}
+
+export function matchRemote(repo: string, dirty: DirtyChoice | null) {
+  return invoke<string>("match_remote", { repo, dirty });
+}
+
+export function uncommitLast(repo: string) {
+  return invoke<string>("uncommit_last", { repo });
+}
+
+export function amendCommit(repo: string, message: string) {
+  return invoke<string>("amend_commit", { repo, message });
+}
+
+export function branchFromCommit(repo: string, name: string, hash: string) {
+  return invoke<string>("branch_from_commit", { repo, name, hash });
+}
+
+export function cherryPick(repo: string, hash: string) {
+  return invoke<string>("cherry_pick", { repo, hash });
+}
+
+export function lastUndo(repo: string) {
+  return invoke<UndoSummary | null>("last_undo", { repo });
+}
+
+export function undoLastAction(repo: string) {
+  return invoke<string>("undo_last_action", { repo });
 }
 
 export function ignoreChange(repo: string, kind: IgnoreKind, path: string) {

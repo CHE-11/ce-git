@@ -1,7 +1,9 @@
-import { Copy, EyeOff, FolderMinus, FolderSearch, FolderTree, Terminal, Text, Trash2, Undo2 } from "lucide-react";
-import type { TreeNode } from "../../../../types/git";
+import { CloudDownload, Copy, EyeOff, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2, Undo2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { TreeNode, UndoSummary } from "../../../../types/git";
 import { fileManagerLabel } from "../../lib/changes";
 import { editorTargetTitle, editorsForMenu, gitignoreLabel, openInLabel, type EditorId } from "../../lib/editors";
+import { lastUndo } from "../../lib/git-client";
 import { pathEquals } from "../../lib/tree";
 import { ContextMenu, ContextMenuItem, ContextMenuSeparator } from "../ContextMenu";
 import { EditorIcon } from "../EditorIcon";
@@ -22,6 +24,10 @@ type TreeContextMenuProps = {
   onRemove: () => void;
   onRestore: () => void;
   onDelete: () => void;
+  /** Upstream of the repo's current branch, such as `origin/main`. */
+  upstream: string | null;
+  onMatchRemote: () => void;
+  onUndo: () => void;
   onClose: () => void;
 };
 
@@ -41,9 +47,26 @@ export function TreeContextMenu({
   onRemove,
   onRestore,
   onDelete,
+  upstream,
+  onMatchRemote,
+  onUndo,
   onClose,
 }: TreeContextMenuProps) {
   const isRepo = node.kind === "repo";
+  const [undo, setUndo] = useState<UndoSummary | null>(null);
+
+  useEffect(() => {
+    if (!isRepo) return;
+    let cancelled = false;
+    lastUndo(node.path)
+      .then((next) => {
+        if (!cancelled) setUndo(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isRepo, node.path]);
   const isRoot = rootPaths.some((root) => pathEquals(node.path, root));
   const canHideFolder = !isRepo && !isRoot;
   const showManage = isRepo || canHideFolder || removedCount > 0;
@@ -137,6 +160,29 @@ export function TreeContextMenu({
         title={node.path}
         onClick={() => copy(node.path)}
       />
+
+      {isRepo ? (
+        <>
+          <ContextMenuSeparator id="tree-context-separator-history" />
+          <ContextMenuItem
+            id="tree-context-undo"
+            icon={<History id="tree-context-undo-glyph" aria-hidden="true" />}
+            label={undo ? "Undo last ce-git action" : "Nothing to undo"}
+            title={undo ? `Undo: ${undo.label}` : "ce-git has not changed this repository since its last undo"}
+            disabled={actionsDisabled || !undo}
+            onClick={onUndo}
+          />
+          <ContextMenuItem
+            id="tree-context-match-remote"
+            icon={<CloudDownload id="tree-context-match-remote-glyph" aria-hidden="true" />}
+            label="Make branch match GitHub"
+            title={upstream ? `Throw away local commits and make this branch exactly match ${upstream}` : "This branch isn't on GitHub yet"}
+            disabled={actionsDisabled || !upstream}
+            danger
+            onClick={onMatchRemote}
+          />
+        </>
+      ) : null}
 
       {showManage ? <ContextMenuSeparator id="tree-context-separator-manage" /> : null}
       {isRepo ? (

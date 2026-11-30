@@ -10,6 +10,7 @@ import { CloneRepoDialog } from "./components/Dialogs/CloneRepoDialog";
 import { BranchDialog } from "./components/Dialogs/BranchDialog";
 import { CreateGistDialog } from "./components/Dialogs/CreateGistDialog";
 import { CreateRepoDialog } from "./components/Dialogs/CreateRepoDialog";
+import { DirtyWorkDialog } from "./components/Dialogs/DirtyWorkDialog";
 import { ActivityLog } from "./components/ActivityLog";
 import { InternetDownBar } from "./components/InternetDownBar";
 import { GitPullConfirmationDialog } from "./components/Dialogs/GitPullConfirmationDialog";
@@ -44,6 +45,8 @@ export function HomePage() {
   const [branchRepo, setBranchRepo] = useState<string | null>(null);
   const [pullPhase, setPullPhase] = useState<"confirm" | "running" | "done">("confirm");
   const [pushPhase, setPushPhase] = useState<"confirm" | "running" | "done">("confirm");
+  const [matchRepo, setMatchRepo] = useState<string | null>(null);
+  const [matchWorking, setMatchWorking] = useState(false);
 
   useEffect(() => {
     document.title = "ce-git";
@@ -117,6 +120,12 @@ export function HomePage() {
     workspace.selectRepo(path, "replace");
     setBranchRepo(path);
   };
+  const openMatchRemote = (path: string) => {
+    if (!busy) {
+      setMatchRepo(path);
+    }
+  };
+  const matchStatus = matchRepo ? workspace.statuses[matchRepo] : undefined;
   const hasRoots = workspace.rootPaths.length > 0;
   const hasRepos = workspace.repos.length > 0;
   const hasActive = workspace.activePath !== null;
@@ -352,6 +361,46 @@ export function HomePage() {
         }
       },
     },
+    {
+      id: "undo-last",
+      label: workspace.undo ? `Undo: ${workspace.undo.label}` : "Undo last ce-git action",
+      group: "Active repo",
+      keywords: "undo revert back restore",
+      disabled: busy || !hasActive || !workspace.undo,
+      run: () => {
+        if (workspace.activePath) {
+          void workspace.undoLast(workspace.activePath);
+        }
+      },
+    },
+    {
+      id: "undo-commit",
+      label: "Undo last commit",
+      group: "Active repo",
+      keywords: "uncommit reset soft remove commit",
+      disabled: busy || !hasActive || !workspace.headCommit?.canUncommit || workspace.headCommit.pushed,
+      run: () => void workspace.uncommitActive(),
+    },
+    {
+      id: "match-remote",
+      label: "Make branch match GitHub",
+      group: "Active repo",
+      keywords: "reset hard origin remote throw away local",
+      disabled: busy || !hasActive || !workspace.activeStatus?.upstream,
+      run: () => {
+        if (workspace.activePath) {
+          openMatchRemote(workspace.activePath);
+        }
+      },
+    },
+    {
+      id: "commit-graph",
+      label: "Go back to an older commit",
+      group: "Active repo",
+      keywords: "history graph reset revert cherry pick branch from commit",
+      disabled: !hasActive,
+      run: () => setGraphOpen(true),
+    },
     ...([1, 2, 3] as const).flatMap((slot) => {
       const prompt = workspace.commitPrompts[slot - 1]?.trim();
       if (!prompt) {
@@ -440,6 +489,8 @@ export function HomePage() {
           onRemoveRepo={(path) => void workspace.removeRepo(path)}
           onDeleteFolder={(path) => void workspace.deleteFolder(path)}
           onRestoreRemoved={() => setRestoreOpen(true)}
+          onMatchRemote={openMatchRemote}
+          onUndoLast={(path) => void workspace.undoLast(path)}
           filter={treeFilter}
           onFilter={setTreeFilter}
           treeStyle={workspace.treeStyle}
@@ -503,6 +554,25 @@ export function HomePage() {
               void workspace.dropStash(workspace.activePath, id);
             }
           }}
+          onRestoreAllStashes={() => {
+            if (workspace.activePath) {
+              void workspace.restoreAllStashes(workspace.activePath);
+            }
+          }}
+          onDropAllStashes={() => {
+            if (workspace.activePath) {
+              void workspace.dropAllStashes(workspace.activePath);
+            }
+          }}
+          undo={workspace.undo}
+          onUndo={() => {
+            if (workspace.activePath) {
+              void workspace.undoLast(workspace.activePath);
+            }
+          }}
+          headCommit={workspace.headCommit}
+          onAmend={() => void workspace.amendActive()}
+          onUncommit={() => void workspace.uncommitActive()}
           onKeepStashFile={(id, path, source) => {
             if (workspace.activePath) {
               void workspace.keepStashFile(workspace.activePath, id, path, source);
@@ -718,6 +788,30 @@ export function HomePage() {
         onConfirm={() => {
           setPendingAction(null);
           workspace.clearCommitDrafts();
+        }}
+      />
+
+      <DirtyWorkDialog
+        id="match-remote-dialog"
+        open={matchRepo !== null}
+        title="Make branch match GitHub"
+        copy={`${matchStatus?.branch ?? "This branch"} will be reset to exactly match ${matchStatus?.upstream ?? "its GitHub branch"}. Local commits that were never pushed drop off it.`}
+        confirmLabel="Match GitHub"
+        changed={(matchStatus?.staged ?? 0) + (matchStatus?.unstaged ?? 0)}
+        untracked={matchStatus?.untracked ?? 0}
+        working={matchWorking}
+        error={null}
+        onClose={() => {
+          if (!matchWorking) setMatchRepo(null);
+        }}
+        onConfirm={(choice) => {
+          const path = matchRepo;
+          if (!path) return;
+          setMatchWorking(true);
+          void workspace.matchRemote(path, choice).finally(() => {
+            setMatchWorking(false);
+            setMatchRepo(null);
+          });
         }}
       />
 

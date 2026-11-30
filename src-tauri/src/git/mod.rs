@@ -6,14 +6,16 @@ mod diff;
 mod discover;
 mod github;
 mod graph;
+mod history;
 mod search;
 mod settings;
 mod stash;
 mod status;
 mod sync;
+mod undo;
 
 pub use branch::{RepoBranch, checkout_branch, create_branch, list_branches};
-pub use changes::{contained_path, discard_change, ignore_change, reset_to_commit, restore_commit};
+pub use changes::{contained_path, discard_change, discard_changes, ignore_change, restore_commit};
 pub use command::git_available;
 
 pub fn init_repo(path: &std::path::Path) -> Result<(), String> {
@@ -84,10 +86,16 @@ pub use settings::{
     GitSettings, git_cancel_sign_in, git_sign_in, git_sign_out, read_git_settings,
     save_git_settings,
 };
-pub use stash::{
-    StashEntry, StashFile, StashFileView, StashPatch, apply_stash, drop_stash, keep_stash_file,
-    list_stashes, show_stash, stash_file_sides, stash_files, stash_paths,
+pub use history::{
+    LastCommit, amend_commit, branch_from_commit, cherry_pick, go_to_commit, last_commit,
+    match_remote, uncommit_last,
 };
+pub use stash::{
+    BulkStashResult, StashEntry, StashFile, StashFileView, StashPatch, apply_stash,
+    drop_all_stashes, drop_stash, keep_stash_file, list_stashes, restore_all_stashes, show_stash,
+    stash_file_sides, stash_files, stash_paths,
+};
+pub use undo::{UndoSummary, last_undo, undo_last_action};
 pub use status::{RepoStatus, refresh_status, status_of};
 pub use sync::{
     GistPublishOptions, Outcome, PublishOptions, abort_merge, conflict_files, continue_merge,

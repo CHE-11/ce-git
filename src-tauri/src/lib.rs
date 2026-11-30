@@ -491,8 +491,63 @@ async fn restore_commit(
 }
 
 #[tauri::command]
-async fn reset_to_commit(repo: String, hash: String) -> Result<(), String> {
-    spawn_git(move || git::reset_to_commit(Path::new(&repo), &hash)).await?
+async fn discard_changes(repo: String, paths: Vec<String>) -> Result<(), String> {
+    spawn_git(move || git::discard_changes(Path::new(&repo), &paths)).await?
+}
+
+#[tauri::command]
+async fn restore_all_stashes(repo: String) -> Result<git::BulkStashResult, String> {
+    spawn_git(move || git::restore_all_stashes(Path::new(&repo))).await?
+}
+
+#[tauri::command]
+async fn drop_all_stashes(repo: String) -> Result<git::BulkStashResult, String> {
+    spawn_git(move || git::drop_all_stashes(Path::new(&repo))).await?
+}
+
+#[tauri::command]
+async fn last_commit(repo: String) -> Result<Option<git::LastCommit>, String> {
+    spawn_git(move || git::last_commit(Path::new(&repo))).await?
+}
+
+#[tauri::command]
+async fn go_to_commit(repo: String, hash: String, dirty: Option<String>) -> Result<String, String> {
+    spawn_git(move || git::go_to_commit(Path::new(&repo), &hash, dirty.as_deref())).await?
+}
+
+#[tauri::command]
+async fn match_remote(repo: String, dirty: Option<String>) -> Result<String, String> {
+    spawn_git(move || git::match_remote(Path::new(&repo), dirty.as_deref())).await?
+}
+
+#[tauri::command]
+async fn uncommit_last(repo: String) -> Result<String, String> {
+    spawn_git(move || git::uncommit_last(Path::new(&repo))).await?
+}
+
+#[tauri::command]
+async fn amend_commit(repo: String, message: String) -> Result<String, String> {
+    spawn_git(move || git::amend_commit(Path::new(&repo), &message)).await?
+}
+
+#[tauri::command]
+async fn branch_from_commit(repo: String, name: String, hash: String) -> Result<String, String> {
+    spawn_git(move || git::branch_from_commit(Path::new(&repo), &name, &hash)).await?
+}
+
+#[tauri::command]
+async fn cherry_pick(repo: String, hash: String) -> Result<String, String> {
+    spawn_git(move || git::cherry_pick(Path::new(&repo), &hash)).await?
+}
+
+#[tauri::command]
+async fn last_undo(repo: String) -> Result<Option<git::UndoSummary>, String> {
+    spawn_git(move || git::last_undo(Path::new(&repo))).await?
+}
+
+#[tauri::command]
+async fn undo_last_action(repo: String) -> Result<String, String> {
+    spawn_git(move || git::undo_last_action(Path::new(&repo))).await?
 }
 
 #[tauri::command]
@@ -636,8 +691,19 @@ pub fn run() {
             stash_file_sides,
             keep_stash_file,
             discard_change,
+            discard_changes,
             restore_commit,
-            reset_to_commit,
+            restore_all_stashes,
+            drop_all_stashes,
+            last_commit,
+            go_to_commit,
+            match_remote,
+            uncommit_last,
+            amend_commit,
+            branch_from_commit,
+            cherry_pick,
+            last_undo,
+            undo_last_action,
             ignore_change,
             reveal_change,
             open_change,

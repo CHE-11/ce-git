@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::command::{git, git_stdout};
 use super::diff::{ensure_repo, parse_porcelain};
+use super::undo::{UndoRecord, record_undo, snapshot_files};
 
 /// Well-known hash of an empty tree. A root commit is diffed against it.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
@@ -28,10 +29,46 @@ pub fn checked_relative(repo: &Path, value: &str) -> Result<String, String> {
 }
 
 pub fn discard_change(repo: &Path, relative: &str) -> Result<(), String> {
+    discard_changes(repo, &[relative.to_string()])
+}
+
+/// Discard each path as one undo step, so undo brings every file back together.
+pub fn discard_changes(repo: &Path, relatives: &[String]) -> Result<(), String> {
     ensure_repo(repo)?;
-    let current = safe_relative(relative)?;
-    let full = join_inside(repo, &current)?;
-    if let Some(previous) = rename_source(repo, &current.git)? {
+    if relatives.is_empty() {
+        return Err("Choose a file to discard.".into());
+    }
+    let mut targets = Vec::new();
+    let mut snapshot_paths = Vec::new();
+    for relative in relatives {
+        let current = safe_relative(relative)?;
+        let previous = rename_source(repo, &current.git)?;
+        snapshot_paths.push(current.git.clone());
+        if let Some(previous) = &previous {
+            snapshot_paths.push(safe_relative(previous)?.git);
+        }
+        targets.push((current, previous));
+    }
+    let label = match targets.as_slice() {
+        [(only, _)] => format!("Discarded changes to {}", only.git),
+        _ => format!("Discarded changes to {} files", targets.len()),
+    };
+    let mut record = UndoRecord::new("discard-change", label);
+    record.file_snapshots = snapshot_files(repo, &snapshot_paths)?;
+    let mut outcome = Ok(());
+    for (current, previous) in targets {
+        outcome = discard_paths(repo, &current, previous);
+        if outcome.is_err() {
+            break;
+        }
+    }
+    record_undo(repo, &record)?;
+    outcome
+}
+
+fn discard_paths(repo: &Path, current: &RelativePath, previous: Option<String>) -> Result<(), String> {
+    let full = join_inside(repo, current)?;
+    if let Some(previous) = previous {
         let old = safe_relative(&previous)?;
         git(
             repo,
@@ -98,17 +135,6 @@ pub fn restore_commit(repo: &Path, hash: &str, paths: Option<&[String]>) -> Resu
         Some(paths) if paths.is_empty() => Err("Choose a file to restore.".into()),
         Some(paths) => undo_paths(repo, &hash, &parents, paths),
     }
-}
-
-/// Point the current branch at `hash` and make the index and worktree match it.
-pub fn reset_to_commit(repo: &Path, hash: &str) -> Result<(), String> {
-    ensure_repo(repo)?;
-    if git_path_exists(repo, "rebase-merge") || git_path_exists(repo, "rebase-apply") {
-        return Err("Abort the rebase before moving the branch.".into());
-    }
-    let hash = verified_commit(repo, hash)?;
-    git(repo, &["reset", "--hard", &hash])?;
-    Ok(())
 }
 
 struct CommitTouch {
@@ -471,7 +497,7 @@ fn undo_error(error: String) -> String {
     error
 }
 
-fn verified_commit(repo: &Path, hash: &str) -> Result<String, String> {
+pub(super) fn verified_commit(repo: &Path, hash: &str) -> Result<String, String> {
     let hash = hash.trim();
     if !(4..=64).contains(&hash.len()) || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err("Not a commit hash".into());
@@ -670,7 +696,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::super::command::git;
-    use super::{contained_path, discard_change, ignore_change, reset_to_commit, restore_commit};
+    use super::{contained_path, discard_change, ignore_change, restore_commit};
 
     fn scratch(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -762,6 +788,29 @@ mod tests {
         assert!(!root.join("new.txt").exists());
         let status = git(&root, &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty(), "{status}");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn discard_change_can_be_undone() {
+        let root = scratch("discard-undo");
+        init_repo(&root);
+        fs::write(root.join("old.txt"), "one\n").unwrap();
+        run_git(&root, &["add", "."]);
+        run_git(&root, &["commit", "-m", "initial"]);
+
+        fs::write(root.join("old.txt"), "two\n").unwrap();
+        discard_change(&root, "old.txt").unwrap();
+        assert_eq!(normalized(&root.join("old.txt")), "one\n");
+        super::super::undo::undo_last_action(&root).unwrap();
+        assert_eq!(normalized(&root.join("old.txt")), "two\n");
+
+        fs::write(root.join("extra.txt"), "temp\n").unwrap();
+        discard_change(&root, "extra.txt").unwrap();
+        assert!(!root.join("extra.txt").exists());
+        super::super::undo::undo_last_action(&root).unwrap();
+        assert_eq!(normalized(&root.join("extra.txt")), "temp\n");
 
         let _ = fs::remove_dir_all(root);
     }
@@ -891,27 +940,6 @@ mod tests {
     }
 
     #[test]
-    fn reset_to_commit_moves_the_branch() {
-        let root = scratch("reset-commit");
-        init_repo(&root);
-        fs::write(root.join("keep.txt"), "keep-1\n").unwrap();
-        run_git(&root, &["add", "."]);
-        run_git(&root, &["commit", "-m", "first"]);
-        let first = head_of(&root);
-        fs::write(root.join("keep.txt"), "keep-2\n").unwrap();
-        run_git(&root, &["commit", "-am", "second"]);
-        fs::write(root.join("scratch.txt"), "note\n").unwrap();
-
-        reset_to_commit(&root, &first).unwrap();
-        assert_eq!(head_of(&root), first);
-        assert_eq!(normalized(&root.join("keep.txt")), "keep-1\n");
-        assert_eq!(normalized(&root.join("scratch.txt")), "note\n");
-        assert_eq!(porcelain(&root).trim(), "?? scratch.txt");
-
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn restore_commit_refuses_an_in_progress_merge() {
         let root = scratch("restore-merge");
         init_repo(&root);
@@ -934,7 +962,7 @@ mod tests {
         assert!(restore_commit(&root, &base, None).is_err());
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok());
 
-        reset_to_commit(&root, &base).unwrap();
+        super::super::history::go_to_commit(&root, &base, Some("discard")).unwrap();
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
         assert_eq!(normalized(&root.join("a.txt")), "base\n");
 

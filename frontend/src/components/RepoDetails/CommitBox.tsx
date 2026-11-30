@@ -1,7 +1,8 @@
-import { ChevronDown, EraserIcon, Sparkles } from "lucide-react";
+import { ChevronDown, EraserIcon, Sparkles, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../Button";
-import { AiPrompts } from "../../../../types/git";
+import { ActionConfirmDialog } from "../Dialogs/ActionConfirmDialog";
+import type { AiPrompts, LastCommit } from "../../../../types/git";
 
 type CommitBoxProps = {
   message: string;
@@ -17,9 +18,22 @@ type CommitBoxProps = {
   onPrompt: (slot: number) => void;
   onGenerate: () => void;
   onCommit: () => void;
+  headCommit: LastCommit | null;
+  onAmend: () => void;
+  onUncommit: () => void;
 };
 
 const PROMPT_SLOTS = [1, 2, 3] as const;
+const PUSHED_REASON = "This commit is already on GitHub. Changing it would need a force push.";
+
+function splitMessage(message: string) {
+  const [subject, ...rest] = message.split("\n");
+  return { subject: subject.trim(), body: rest.join("\n").trim() };
+}
+
+function firstLine(message: string) {
+  return message.split("\n")[0]?.trim() || "(no message)";
+}
 
 export function CommitBox({
   message,
@@ -35,14 +49,54 @@ export function CommitBox({
   onPrompt,
   onGenerate,
   onCommit,
+  headCommit,
+  onAmend,
+  onUncommit,
 }: CommitBoxProps) {
-  const locked = !dirty || busy;
   const filledPrompts = PROMPT_SLOTS.filter((slot) => prompts[slot - 1]?.trim());
   const [collapsed, setCollapsed] = useState(false);
+  const [amending, setAmending] = useState(false);
+  const [prefilled, setPrefilled] = useState<{ subject: string; body: string } | null>(null);
+  const [confirmUncommit, setConfirmUncommit] = useState(false);
+  const [amendHash, setAmendHash] = useState(headCommit?.hash ?? null);
+
+  if ((headCommit?.hash ?? null) !== amendHash) {
+    setAmendHash(headCommit?.hash ?? null);
+    setAmending(false);
+    setPrefilled(null);
+  }
+
+  const amendBlocked = !headCommit ? "Make a commit first." : headCommit.pushed ? PUSHED_REASON : null;
+  const uncommitBlocked = !headCommit
+    ? "Make a commit first."
+    : headCommit.pushed
+      ? PUSHED_REASON
+      : !headCommit.canUncommit
+        ? "The first commit or a merge commit can't be undone this way. Use Go back to this commit in the Commit Graph."
+        : null;
+  const locked = amending ? busy : !dirty || busy;
 
   const onClearCommit = () => {
     onChange("");
     onDescription("");
+  };
+
+  const toggleAmend = () => {
+    if (amending) {
+      if (prefilled && message === prefilled.subject && description === prefilled.body) {
+        onClearCommit();
+      }
+      setAmending(false);
+      setPrefilled(null);
+      return;
+    }
+    setAmending(true);
+    if (headCommit && !message.trim() && !description.trim()) {
+      const split = splitMessage(headCommit.message);
+      onChange(split.subject);
+      onDescription(split.body);
+      setPrefilled(split);
+    }
   };
 
   return (
@@ -51,12 +105,34 @@ export function CommitBox({
       className="border-t border-zinc-800 bg-zinc-950 p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!collapsed) onCommit();
+        if (collapsed) return;
+        if (amending) {
+          setAmending(false);
+          setPrefilled(null);
+          onAmend();
+        } else {
+          onCommit();
+        }
       }}
     >
       <div id="commit-box-header" className={`flex items-center justify-between gap-2 ${collapsed ? "" : "mb-1"}`}>
         <label id="commit-message-label" htmlFor="commit-message" className="block text-xs font-semibold tracking-wide text-zinc-500 uppercase">
-          Commit message
+          {amending ? "Last commit message" : "Commit message"}
+        </label>
+        <label
+          id="commit-amend-row"
+          className={`ml-auto flex items-center gap-1.5 text-xs ${amendBlocked ? "cursor-not-allowed text-zinc-600" : "cursor-pointer text-zinc-400 hover:text-zinc-200"}`}
+          title={amendBlocked ?? "Put your changes into the last commit instead of making a new one, and edit its message"}
+        >
+          <input
+            id="commit-amend"
+            type="checkbox"
+            className="size-3.5 accent-sky-500"
+            checked={amending}
+            disabled={busy || amendBlocked !== null}
+            onChange={toggleAmend}
+          />
+          <span id="commit-amend-label">Add to last commit</span>
         </label>
         <button
           id="commit-box-toggle"
@@ -79,7 +155,7 @@ export function CommitBox({
         id="commit-message"
         value={message}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={dirty ? "type: summary" : "Working tree clean"}
+        placeholder={amending ? "Message for the last commit" : dirty ? "type: summary" : "Working tree clean"}
         rows={2}
         className="w-full resize-none rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-sky-600"
       />
@@ -90,16 +166,26 @@ export function CommitBox({
         id="commit-description"
         value={description}
         onChange={(event) => onDescription(event.target.value)}
-        placeholder={dirty ? "What changed and why" : "Working tree clean"}
+        placeholder={amending || dirty ? "What changed and why" : "Working tree clean"}
         rows={4}
         className="w-full resize-none rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-sky-600"
       />
       <div id="commit-actions" className="mt-2 flex flex-wrap items-center gap-2">
         <p id="openai-hint" className="mr-auto max-w-sm text-left text-xs text-zinc-500">
-          {openaiReady === false
-            ? "Add an API key in AI settings."
-            : "Edit or clear the message and description. Nothing is committed until you press Commit."}
+          {amending
+            ? dirty
+              ? "Your changes go into the last commit and its message is replaced. Undo puts it back."
+              : "Only the last commit's message changes. Undo puts it back."
+            : openaiReady === false
+              ? "Add an API key in AI settings."
+              : "Edit or clear the message and description. Nothing is committed until you press Commit."}
         </p>
+        <span id="uncommit-wrap" className="inline-flex" title={uncommitBlocked ?? `Remove “${firstLine(headCommit?.message ?? "")}” and keep its changes as uncommitted files`}>
+          <Button id="uncommit-button" variant="ghost" disabled={busy || uncommitBlocked !== null} onClick={() => setConfirmUncommit(true)} className="disabled:pointer-events-none">
+            <Undo2 id="uncommit-button-icon" className="size-4" />
+            <span id="uncommit-button-label">Undo last commit</span>
+          </Button>
+        </span>
         {filledPrompts.length > 0 ? (
           <div id="commit-prompts" className="flex rounded-md border border-zinc-700" role="group" aria-label="Commit prompt">
             {filledPrompts.map((slot, index) => {
@@ -142,16 +228,28 @@ export function CommitBox({
         <Button id="clear-commit" onClick={onClearCommit} disabled={locked || generating || message.trim().length === 0}>
           <EraserIcon id="clear-commit-icon" className="size-4" />
         </Button>
-        <Button id="generate-commit" onClick={onGenerate} disabled={locked || generating}>
+        <Button id="generate-commit" onClick={onGenerate} disabled={!dirty || busy || generating}>
           <Sparkles id="generate-commit-icon" className="size-4" />
           <span id="generate-commit-label">{generating ? "Generating…" : "Generate with AI"}</span>
         </Button>
         <Button id="commit-button" variant="primary" type="submit" disabled={locked || message.trim().length === 0} className="bg-emerald-600 hover:bg-emerald-500">
-          <span id="commit-button-label">Commit</span>
+          <span id="commit-button-label">{amending ? "Update last commit" : "Commit"}</span>
         </Button>
       </div>
       </div>
       )}
+      <ActionConfirmDialog
+        id="commit-uncommit-dialog"
+        title="Undo last commit"
+        copy={`“${firstLine(headCommit?.message ?? "")}” is removed from history. Its changes stay in your files as uncommitted work, so you can fix them and commit again.`}
+        confirmLabel="Undo commit"
+        open={confirmUncommit}
+        onClose={() => setConfirmUncommit(false)}
+        onConfirm={() => {
+          setConfirmUncommit(false);
+          onUncommit();
+        }}
+      />
     </form>
   );
 }

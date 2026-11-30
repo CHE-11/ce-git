@@ -1,10 +1,19 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, FileChange, GistPublishOptions, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode } from "../../../types/git";
+import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BulkStashResult, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
 import {
   aiSettings,
+  amendCommit,
   applyStash,
+  dropAllStashes as dropAllStashesRequest,
+  lastCommit,
+  lastUndo,
+  matchRemote as matchRemoteRequest,
+  restoreAllStashes as restoreAllStashesRequest,
+  uncommitLast,
+  undoLastAction,
+  discardChanges as discardFilesRequest,
   appSettings,
   batchCommit,
   batchPull,
@@ -16,7 +25,6 @@ import {
   publishGist,
   publishRepo,
   deleteFolder as deleteFolderOnDisk,
-  discardChange as discardFile,
   discoverRepos,
   generateCommitMessage,
   gitAvailable,
@@ -178,6 +186,8 @@ export function useWorkspace() {
   const [activePath, setActivePath] = useState<string | null>(null);
   const [diff, setDiff] = useState<RepoDiff | null>(null);
   const [stashes, setStashes] = useState<StashEntry[]>([]);
+  const [undo, setUndo] = useState<UndoSummary | null>(null);
+  const [headCommit, setHeadCommit] = useState<LastCommit | null>(null);
   const [commitMessage, setCommitMessage] = useState("");
   const [commitDescription, setCommitDescription] = useState("");
   const [commitPrompts, setCommitPrompts] = useState<AiPrompts>(withDefaultPrompts(undefined));
@@ -237,6 +247,7 @@ export function useWorkspace() {
   const interactionEpoch = useRef(0);
   const diffRequestRef = useRef(0);
   const stashRepoRef = useRef<string | null>(null);
+  const historyRequestRef = useRef(0);
   const pointerDownRef = useRef(0);
   const savedCommitsRef = useRef<Record<string, SavedCommit>>({});
   const commitDraftRef = useRef<{ path: string | null; message: string; description: string }>({
@@ -700,6 +711,26 @@ export function useWorkspace() {
     return () => {
       cancelled = true;
     };
+  }, [activePath, detailToken]);
+
+  const loadHistory = async (repo: string | null) => {
+    historyRequestRef.current += 1;
+    const request = historyRequestRef.current;
+    if (!repo) {
+      setUndo(null);
+      setHeadCommit(null);
+      return;
+    }
+    const [undoResult, commitResult] = await Promise.allSettled([lastUndo(repo), lastCommit(repo)]);
+    if (historyRequestRef.current !== request) {
+      return;
+    }
+    setUndo(undoResult.status === "fulfilled" ? undoResult.value : null);
+    setHeadCommit(commitResult.status === "fulfilled" ? commitResult.value : null);
+  };
+
+  useEffect(() => {
+    void loadHistory(activePath);
   }, [activePath, detailToken]);
 
   const pickFolder = async (title: string) => {
@@ -1231,6 +1262,7 @@ export function useWorkspace() {
       if (failure) {
         setError(messageOf(failure));
       }
+      void loadHistory(repo);
     } finally {
       setRefreshingPath((current) => (current !== null && pathEquals(current, repo) ? null : current));
     }
@@ -1273,9 +1305,10 @@ export function useWorkspace() {
     beginWork("discard");
     setError(null);
     try {
-      for (const file of files) {
-        await discardFile(repo, file.path);
-      }
+      await discardFilesRequest(
+        repo,
+        files.map((file) => file.path),
+      );
       await refreshRepo(repo);
     } catch (caught) {
       setError(messageOf(caught));
@@ -1338,21 +1371,64 @@ export function useWorkspace() {
   };
 
   const runStashAction = async (repo: string, action: string, work: () => Promise<void>) => {
+    await runRepoAction(repo, action, work);
+  };
+
+  /** Run one git action on `repo`, then refresh it. Resolves to whether the action worked. */
+  const runRepoAction = async (repo: string, action: string, work: () => Promise<unknown>) => {
     if (!repo) {
-      return;
+      return false;
     }
     beginWork(action);
     setError(null);
     try {
       await work();
       await refreshRepo(repo);
+      return true;
     } catch (caught) {
       setError(messageOf(caught));
       await refreshRepo(repo).catch(() => undefined);
+      return false;
     } finally {
       endWork();
     }
   };
+
+  const bulkStashError = (result: BulkStashResult, verb: string) => {
+    if (!result.error) {
+      return null;
+    }
+    return result.done > 0 ? `${verb} ${result.done} ${result.done === 1 ? "stash" : "stashes"}, then stopped. ${result.error}` : result.error;
+  };
+
+  const restoreAllStashes = async (repo: string) => {
+    await runRepoAction(repo, "stash-restore-all", async () => {
+      const failure = bulkStashError(await restoreAllStashesRequest(repo), "Restored");
+      if (failure) {
+        throw new Error(failure);
+      }
+    });
+  };
+
+  const dropAllStashes = async (repo: string) => {
+    await runRepoAction(repo, "stash-drop-all", async () => {
+      const failure = bulkStashError(await dropAllStashesRequest(repo), "Discarded");
+      if (failure) {
+        throw new Error(failure);
+      }
+    });
+  };
+
+  const uncommitActive = async () => {
+    const repo = activePathRef.current;
+    if (repo) {
+      await runRepoAction(repo, "uncommit", () => uncommitLast(repo));
+    }
+  };
+
+  const matchRemote = (repo: string, dirty: DirtyChoice | null) => runRepoAction(repo, "match-remote", () => matchRemoteRequest(repo, dirty));
+
+  const undoLast = (repo: string) => runRepoAction(repo, "undo", () => undoLastAction(repo));
 
   const ignoreChange = async (repo: string, kind: IgnoreKind, target: string) => {
     if (!repo) {
@@ -1573,6 +1649,26 @@ export function useWorkspace() {
       setError(messageOf(caught));
     } finally {
       endWork();
+    }
+  };
+
+  const amendActive = async () => {
+    const repo = activePath;
+    if (!repo) {
+      return;
+    }
+    const message = joinCommit(commitMessage, commitDescription);
+    if (!message) {
+      setError("Enter a commit message.");
+      return;
+    }
+    bumpDraftRev(repo);
+    const amended = await runRepoAction(repo, "amend", () => amendCommit(repo, message));
+    if (amended) {
+      forgetSaved(repo);
+      commitDraftRef.current = { path: repo, message: "", description: "" };
+      setCommitMessage("");
+      setCommitDescription("");
     }
   };
 
@@ -1917,6 +2013,14 @@ export function useWorkspace() {
     restoreStash,
     applyStash: applyStashEntry,
     dropStash: dropStashEntry,
+    restoreAllStashes,
+    dropAllStashes,
+    undo,
+    headCommit,
+    uncommitActive,
+    amendActive,
+    matchRemote,
+    undoLast,
     keepStashFile,
     ignoreChange,
     revealChange,

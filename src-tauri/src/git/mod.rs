@@ -87,8 +87,8 @@ pub use settings::{
     save_git_settings,
 };
 pub use history::{
-    LastCommit, amend_commit, branch_from_commit, cherry_pick, go_to_commit, last_commit,
-    match_remote, uncommit_last,
+    GoBackPreview, LastCommit, amend_commit, branch_from_commit, cherry_pick,
+    go_back_preview, go_to_commit, last_commit, match_remote, uncommit_last,
 };
 pub use stash::{
     BulkStashResult, StashEntry, StashFile, StashFileView, StashPatch, apply_stash,

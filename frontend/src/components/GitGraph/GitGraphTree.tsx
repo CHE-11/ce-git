@@ -1,4 +1,4 @@
-import { Search, X } from "lucide-react";
+import { History, Search, X } from "lucide-react";
 import type { GraphCommit, GraphRef, RepoGraph } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { GRAPH_COLUMN_WIDTH, GRAPH_GUTTER, GRAPH_ROW_HEIGHT, type GraphRow, type GraphStroke } from "../../lib/git-graph";
@@ -18,7 +18,11 @@ type GitGraphTreeProps = {
   query: string;
   onQuery: (query: string) => void;
   selectedHash: string | null;
+  /** Commits that drop off the branch in the open go-back preview. */
+  dropping: ReadonlySet<string>;
+  goBackDisabled: boolean;
   onSelect: (hash: string) => void;
+  onGoBack: (commit: GraphCommit) => void;
   onContextMenu: (commit: GraphCommit, x: number, y: number) => void;
   onLoadMore: () => void;
 };
@@ -65,7 +69,10 @@ export function GitGraphTree({
   query,
   onQuery,
   selectedHash,
+  dropping,
+  goBackDisabled,
   onSelect,
+  onGoBack,
   onContextMenu,
   onLoadMore,
 }: GitGraphTreeProps) {
@@ -136,93 +143,119 @@ export function GitGraphTree({
             const hash = commit.hash;
             const isHead = graph?.head === hash;
             const pressed = selectedHash === hash;
+            const dropped = dropping.has(hash);
             return (
-              <button
-                id={`git-graph-row-${hash}`}
-                key={hash}
-                type="button"
-                aria-pressed={pressed}
-                title={commit.subject}
-                onClick={() => onSelect(hash)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onContextMenu(commit, event.clientX, event.clientY);
-                }}
-                className={cn("flex h-12 w-full min-w-0 items-center text-left hover:bg-zinc-900/70", pressed && "bg-zinc-800/80 hover:bg-zinc-800/80")}
-              >
-                <svg
-                  id={`git-graph-lanes-${hash}`}
-                  viewBox={`0 0 ${laneWidth} ${GRAPH_ROW_HEIGHT}`}
-                  preserveAspectRatio="none"
-                  className="h-12 shrink-0"
-                  style={{ width: `${laneWidth / 16}rem` }}
-                  aria-hidden="true"
+              <div id={`git-graph-row-wrap-${hash}`} key={hash} className="group relative">
+                <button
+                  id={`git-graph-row-${hash}`}
+                  type="button"
+                  aria-pressed={pressed}
+                  title={dropped ? `${commit.subject}\nRemoved from the branch if you go back` : commit.subject}
+                  onClick={() => onSelect(hash)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onContextMenu(commit, event.clientX, event.clientY);
+                  }}
+                  className={cn(
+                    "flex h-12 w-full min-w-0 items-center text-left hover:bg-zinc-900/70",
+                    pressed && "bg-zinc-800/80 hover:bg-zinc-800/80",
+                    dropped && "bg-rose-950/30 opacity-60 hover:bg-rose-950/40",
+                  )}
                 >
-                  {row.strokes.map((stroke, index) => (
-                    <path
-                      id={`git-graph-stroke-${hash}-${index}`}
-                      key={`${stroke.fromColumn}-${stroke.toColumn}-${stroke.fromY}-${index}`}
-                      d={strokePath(stroke)}
-                      fill="none"
-                      stroke={laneColor(stroke.color)}
-                      strokeWidth={2}
-                      strokeLinecap="round"
+                  <svg
+                    id={`git-graph-lanes-${hash}`}
+                    viewBox={`0 0 ${laneWidth} ${GRAPH_ROW_HEIGHT}`}
+                    preserveAspectRatio="none"
+                    className="h-12 shrink-0"
+                    style={{ width: `${laneWidth / 16}rem` }}
+                    aria-hidden="true"
+                  >
+                    {row.strokes.map((stroke, index) => (
+                      <path
+                        id={`git-graph-stroke-${hash}-${index}`}
+                        key={`${stroke.fromColumn}-${stroke.toColumn}-${stroke.fromY}-${index}`}
+                        d={strokePath(stroke)}
+                        fill="none"
+                        stroke={laneColor(stroke.color)}
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                      />
+                    ))}
+                    <circle
+                      id={`git-graph-node-${hash}`}
+                      cx={columnX(row.column)}
+                      cy={GRAPH_ROW_HEIGHT / 2}
+                      r={isHead ? 5 : 3.5}
+                      fill={laneColor(row.color)}
+                      stroke={isHead ? "#fafafa" : "#09090b"}
+                      strokeWidth={isHead ? 2 : 1}
                     />
-                  ))}
-                  <circle
-                    id={`git-graph-node-${hash}`}
-                    cx={columnX(row.column)}
-                    cy={GRAPH_ROW_HEIGHT / 2}
-                    r={isHead ? 5 : 3.5}
-                    fill={laneColor(row.color)}
-                    stroke={isHead ? "#fafafa" : "#09090b"}
-                    strokeWidth={isHead ? 2 : 1}
-                  />
-                </svg>
-                <span id={`git-graph-body-${hash}`} className="flex min-w-0 flex-1 flex-col justify-center pr-3">
-                  <span id={`git-graph-summary-${hash}`} className="flex min-w-0 items-center gap-1">
-                    {commit.refs.length > 0 ? (
-                      <span id={`git-graph-refs-${hash}`} className="flex shrink-0 items-center gap-1">
-                        {commit.refs.map((ref) => (
-                          <span
-                            id={`git-graph-ref-${hash}-${refToken(ref)}`}
-                            key={refToken(ref)}
-                            className={cn("rounded px-1 py-px text-[0.625rem] leading-4 font-medium", refClass(ref.kind))}
-                          >
-                            {ref.kind === "head" && ref.name !== "HEAD" ? "HEAD" : ref.name}
-                          </span>
-                        ))}
-                        {commit.refs
-                          .filter((ref) => ref.kind === "head" && ref.name !== "HEAD")
-                          .map((ref) => (
+                  </svg>
+                  <span id={`git-graph-body-${hash}`} className="flex min-w-0 flex-1 flex-col justify-center pr-3">
+                    <span id={`git-graph-summary-${hash}`} className="flex min-w-0 items-center gap-1">
+                      {commit.refs.length > 0 ? (
+                        <span id={`git-graph-refs-${hash}`} className="flex shrink-0 items-center gap-1">
+                          {commit.refs.map((ref) => (
                             <span
-                              id={`git-graph-ref-${hash}-branch-${refToken(ref)}`}
-                              key={`branch-${ref.name}`}
-                              className="rounded bg-sky-950 px-1 py-px text-[0.625rem] leading-4 font-medium text-sky-300"
+                              id={`git-graph-ref-${hash}-${refToken(ref)}`}
+                              key={refToken(ref)}
+                              className={cn("rounded px-1 py-px text-[0.625rem] leading-4 font-medium", refClass(ref.kind))}
                             >
-                              {ref.name}
+                              {ref.kind === "head" && ref.name !== "HEAD" ? "HEAD" : ref.name}
                             </span>
                           ))}
+                          {commit.refs
+                            .filter((ref) => ref.kind === "head" && ref.name !== "HEAD")
+                            .map((ref) => (
+                              <span
+                                id={`git-graph-ref-${hash}-branch-${refToken(ref)}`}
+                                key={`branch-${ref.name}`}
+                                className="rounded bg-sky-950 px-1 py-px text-[0.625rem] leading-4 font-medium text-sky-300"
+                              >
+                                {ref.name}
+                              </span>
+                            ))}
+                        </span>
+                      ) : null}
+                      <span
+                        id={`git-graph-subject-${hash}`}
+                        className={cn("min-w-0 flex-1 truncate text-sm leading-4 text-zinc-100", dropped && "text-rose-200 line-through decoration-rose-500/70")}
+                      >
+                        {commit.subject || "(no message)"}
                       </span>
-                    ) : null}
-                    <span id={`git-graph-subject-${hash}`} className="min-w-0 flex-1 truncate text-sm leading-4 text-zinc-100">
-                      {commit.subject || "(no message)"}
+                    </span>
+                    <span id={`git-graph-meta-${hash}`} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-zinc-500">
+                      <span id={`git-graph-author-${hash}`} className="truncate">
+                        {commit.author || "Unknown"}
+                      </span>
+                      <span id={`git-graph-time-${hash}`} className="shrink-0" title={absoluteTime(commit.date)}>
+                        {relativeTime(commit.date)}
+                      </span>
+                      <span id={`git-graph-hash-${hash}`} className="shrink-0 font-mono">
+                        {hash.slice(0, 7)}
+                      </span>
                     </span>
                   </span>
-                  <span id={`git-graph-meta-${hash}`} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-zinc-500">
-                    <span id={`git-graph-author-${hash}`} className="truncate">
-                      {commit.author || "Unknown"}
-                    </span>
-                    <span id={`git-graph-time-${hash}`} className="shrink-0" title={absoluteTime(commit.date)}>
-                      {relativeTime(commit.date)}
-                    </span>
-                    <span id={`git-graph-hash-${hash}`} className="shrink-0 font-mono">
-                      {hash.slice(0, 7)}
-                    </span>
-                  </span>
-                </span>
-              </button>
+                </button>
+                {isHead ? null : (
+                  <Button
+                    id={`git-graph-go-back-${hash}`}
+                    variant="secondary"
+                    size="xs"
+                    disabled={goBackDisabled}
+                    title="Set the branch back to this commit and remove everything newer. You see what changes first."
+                    className={cn(
+                      "absolute top-1/2 right-2 -translate-y-1/2 opacity-0 shadow-md group-hover:opacity-100 focus-visible:opacity-100",
+                      pressed && "opacity-100",
+                    )}
+                    onClick={() => onGoBack(commit)}
+                  >
+                    <History id={`git-graph-go-back-icon-${hash}`} className="size-3.5" />
+                    <span id={`git-graph-go-back-label-${hash}`}>Go back here</span>
+                  </Button>
+                )}
+              </div>
             );
           })
         )}

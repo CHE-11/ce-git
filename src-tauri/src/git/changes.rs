@@ -962,7 +962,7 @@ mod tests {
         assert!(restore_commit(&root, &base, None).is_err());
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok());
 
-        super::super::history::go_to_commit(&root, &base, Some("discard")).unwrap();
+        super::super::history::go_to_commit(&root, &base, Some("discard"), false).unwrap();
         assert!(git(&root, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_err());
         assert_eq!(normalized(&root.join("a.txt")), "base\n");
 

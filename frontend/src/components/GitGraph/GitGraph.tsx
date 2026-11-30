@@ -57,6 +57,7 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
   const [menu, setMenu] = useState<CommitMenu | null>(null);
   const [request, setRequest] = useState<CommitActionRequest | null>(null);
+  const [dropping, setDropping] = useState<string[] | null>(null);
   const [loadedPath, setLoadedPath] = useState(path);
 
   if (loadedPath !== path) {
@@ -68,6 +69,7 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
     setSelectedHash(null);
     setMenu(null);
     setRequest(null);
+    setDropping(null);
   }
 
   const requestAction = (hash: string, kind: CommitActionKind) => {
@@ -97,6 +99,7 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
   }, [path, limit, refreshToken]);
 
   const rows = useMemo(() => layoutGraph(graph?.commits ?? []), [graph]);
+  const droppingSet = useMemo(() => new Set(dropping ?? []), [dropping]);
   const needle = query.trim().toLowerCase();
   const visible = useMemo(() => (needle ? rows.filter((row) => matches(row.commit, needle)) : rows), [rows, needle]);
   const columns = graphColumnCount(rows);
@@ -123,7 +126,10 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
           query={query}
           onQuery={setQuery}
           selectedHash={selected?.hash ?? null}
+          dropping={droppingSet}
+          goBackDisabled={busy}
           onSelect={setSelectedHash}
+          onGoBack={(commit) => requestAction(commit.hash, "go-back")}
           onContextMenu={(commit, x, y) => {
             setSelectedHash(commit.hash);
             setMenu({ commit, x, y });
@@ -144,6 +150,7 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
         onFilesRestored={onFilesRestored}
         onBranchMoved={onBranchMoved}
         onUncommit={onUncommit}
+        onPreview={setDropping}
       />
       {menu ? (
         <CommitContextMenu

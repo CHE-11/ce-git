@@ -1,6 +1,6 @@
 import { CopyPlus, GitBranchPlus, History, Search, Undo2, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { CommitDiff, DirtyChoice, GraphCommit } from "../../../../types/git";
+import type { CommitDiff, GraphCommit } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { patchForPath } from "../../lib/diff";
 import { statusMark } from "../../lib/file-status";
@@ -10,10 +10,10 @@ import { domId } from "../../lib/tree";
 import { useResizableWidth } from "../../lib/use-resizable-width";
 import { Button } from "../Button";
 import { ActionConfirmDialog } from "../Dialogs/ActionConfirmDialog";
-import { DirtyWorkDialog } from "../Dialogs/DirtyWorkDialog";
 import { DiffView } from "../DiffView";
 import { PaneResizer } from "../PaneResizer";
 import type { CommitActionRequest } from "./CommitContextMenu";
+import { GoBackDialog, type GoBackChoice } from "./GoBackDialog";
 import { RestoreCommitDialog, type RestoreRequest } from "./RestoreCommitDialog";
 import { StartBranchDialog } from "./StartBranchDialog";
 
@@ -29,6 +29,7 @@ type GitGraphDetailsProps = {
   onFilesRestored: () => void | Promise<void>;
   onBranchMoved: () => void | Promise<void>;
   onUncommit: () => void;
+  onPreview: (hashes: string[] | null) => void;
 };
 
 type CommitDialog = "go-back" | "branch" | "uncommit";
@@ -69,6 +70,7 @@ export function GitGraphDetails({
   onFilesRestored,
   onBranchMoved,
   onUncommit,
+  onPreview,
 }: GitGraphDetailsProps) {
   const filesPane = useResizableWidth({
     storageKey: "ce-git.commit-files-width",
@@ -167,10 +169,10 @@ export function GitGraphDetails({
     }
   }
 
-  function confirmGoBack(choice: DirtyChoice | null) {
+  function confirmGoBack(choice: GoBackChoice) {
     if (!commit) return;
     void runDialog(async () => {
-      await goToCommit(path, commit.hash, choice);
+      setNotice(await goToCommit(path, commit.hash, choice.dirty, choice.updateRemote));
       await onBranchMoved();
     });
   }
@@ -264,11 +266,11 @@ export function GitGraphDetails({
         <div id="git-graph-details-actions" className="mt-2 flex flex-wrap gap-1.5">
           <Button
             id="move-branch"
-            variant="ghost"
+            variant={isHead ? "ghost" : "destructive"}
             size="xs"
             disabled={working || busy}
-            title={isHead ? "Discard uncommitted changes so the files match this commit." : "Move the current branch back to this commit. Later commits drop off it."}
-            className="text-rose-300 hover:bg-rose-950/50 hover:text-rose-200"
+            title={isHead ? "Discard uncommitted changes so the files match this commit." : `Set ${branch ?? "the current branch"} back to this commit and remove every newer commit. You see the list before anything changes.`}
+            className={isHead ? "text-rose-300 hover:bg-rose-950/50 hover:text-rose-200" : undefined}
             onClick={() => openDialog("go-back")}
           >
             <History id="move-branch-icon" className="size-3.5" />
@@ -323,7 +325,9 @@ export function GitGraphDetails({
           )}
         </div>
         <p id="git-graph-details-restore-hint" className="mt-1.5 text-xs text-zinc-500">
-          Going back moves the branch to this commit. Undo its changes keeps history and reverses only this commit. Right-click any commit for the same actions.
+          {isHead
+            ? "This is where your branch is now. Pick an older commit to go back to it."
+            : `Go back sets ${branch ?? "your branch"} to this commit and removes everything newer. Undo its changes only reverses this one commit and keeps the rest. You can undo either one.`}
         </p>
       </header>
       {notice ? (
@@ -498,25 +502,22 @@ export function GitGraphDetails({
         }}
         onConfirm={() => void confirmRestore()}
       />
-      <DirtyWorkDialog
-        id="go-back-dialog"
-        open={dialog === "go-back"}
-        title={isHead ? "Discard local changes" : "Go back to this commit"}
-        copy={
-          isHead
-            ? `The files will match ${commit.hash.slice(0, 7)}, “${commit.subject.trim() || "(no message)"}”, again.`
-            : `${branch ?? "The current branch"} will move back to ${commit.hash.slice(0, 7)}, “${commit.subject.trim() || "(no message)"}”. Commits after it drop off this branch, and the files match that commit.`
-        }
-        confirmLabel={isHead ? "Discard changes" : "Go back"}
-        changed={changedCount}
-        untracked={untrackedCount}
-        working={working}
-        error={dialog === "go-back" ? actionError : null}
-        onClose={() => {
-          if (!working) setDialog(null);
-        }}
-        onConfirm={confirmGoBack}
-      />
+      {dialog === "go-back" ? (
+        <GoBackDialog
+          path={path}
+          hash={commit.hash}
+          subject={commit.subject}
+          changed={changedCount}
+          untracked={untrackedCount}
+          working={working}
+          error={actionError}
+          onClose={() => {
+            if (!working) setDialog(null);
+          }}
+          onConfirm={confirmGoBack}
+          onPreview={onPreview}
+        />
+      ) : null}
       {dialog === "branch" ? (
         <StartBranchDialog
           open

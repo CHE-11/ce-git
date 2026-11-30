@@ -511,8 +511,26 @@ async fn last_commit(repo: String) -> Result<Option<git::LastCommit>, String> {
 }
 
 #[tauri::command]
-async fn go_to_commit(repo: String, hash: String, dirty: Option<String>) -> Result<String, String> {
-    spawn_git(move || git::go_to_commit(Path::new(&repo), &hash, dirty.as_deref())).await?
+async fn go_back_preview(repo: String, hash: String) -> Result<git::GoBackPreview, String> {
+    spawn_git(move || git::go_back_preview(Path::new(&repo), &hash)).await?
+}
+
+#[tauri::command]
+async fn go_to_commit(
+    repo: String,
+    hash: String,
+    dirty: Option<String>,
+    update_remote: Option<bool>,
+) -> Result<String, String> {
+    spawn_git(move || {
+        git::go_to_commit(
+            Path::new(&repo),
+            &hash,
+            dirty.as_deref(),
+            update_remote.unwrap_or(false),
+        )
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -696,6 +714,7 @@ pub fn run() {
             restore_all_stashes,
             drop_all_stashes,
             last_commit,
+            go_back_preview,
             go_to_commit,
             match_remote,
             uncommit_last,

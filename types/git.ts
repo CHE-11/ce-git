@@ -98,6 +98,30 @@ export interface LastCommit {
   canUncommit: boolean;
 }
 
+/** A commit that leaves the branch when it goes back to an older commit. */
+export interface DroppedCommit {
+  hash: string;
+  subject: string;
+  /** The branch's upstream has it, so Pull brings it back unless the upstream moves too. */
+  onRemote: boolean;
+}
+
+/** What going back to a commit would do, shown before anything changes. */
+export interface GoBackPreview {
+  target: string;
+  /** `null` when HEAD is detached. */
+  branch: string | null;
+  isHead: boolean;
+  /** The target is already part of this branch's history. */
+  onBranch: boolean;
+  /** Newest first. Capped, so `droppedTotal` can be larger. */
+  dropped: DroppedCommit[];
+  droppedTotal: number;
+  upstream: string | null;
+  /** How many dropped commits are on the upstream. */
+  onRemote: number;
+}
+
 export interface StashFile {
   path: string;
   previousPath?: string | null;

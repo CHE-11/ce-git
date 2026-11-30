@@ -20,6 +20,7 @@ import type {
   GithubRepos,
   GistPublishOptions,
   GitSettings,
+  GoBackPreview,
   LastCommit,
   OpenAiModel,
   PublishOptions,
@@ -335,8 +336,12 @@ export function lastCommit(repo: string) {
   return invoke<LastCommit | null>("last_commit", { repo });
 }
 
-export function goToCommit(repo: string, hash: string, dirty: DirtyChoice | null) {
-  return invoke<string>("go_to_commit", { repo, hash, dirty });
+export function goBackPreview(repo: string, hash: string) {
+  return invoke<GoBackPreview>("go_back_preview", { repo, hash });
+}
+
+export function goToCommit(repo: string, hash: string, dirty: DirtyChoice | null, updateRemote = false) {
+  return invoke<string>("go_to_commit", { repo, hash, dirty, updateRemote });
 }
 
 export function matchRemote(repo: string, dirty: DirtyChoice | null) {

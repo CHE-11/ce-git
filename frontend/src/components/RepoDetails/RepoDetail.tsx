@@ -128,6 +128,7 @@ export function RepoDetail({
   const changedCount = files.length - untrackedCount;
   const [dismissedUndo, setDismissedUndo] = useState<string | null>(null);
   const undoKey = undo ? `${undo.createdAt}:${undo.label}` : null;
+  const visitStartedAt = useRef(Math.floor(Date.now() / 1000));
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [stashId, setStashId] = useState<string | null>(null);
@@ -141,6 +142,8 @@ export function RepoDetail({
   const [selectionRepo, setSelectionRepo] = useState(path);
   if (selectionRepo !== path) {
     setSelectionRepo(path);
+    visitStartedAt.current = Math.floor(Date.now() / 1000);
+    setDismissedUndo(null);
     setSelectedPath(null);
     setPublishOpen(false);
     setStashId(null);
@@ -148,6 +151,8 @@ export function RepoDetail({
     setStashFilePath(null);
     setStashView(null);
   }
+  // The notice is for an undo recorded during this visit. Older steps stay in the repository menu.
+  const showUndoBanner = undo !== null && undo.createdAt >= visitStartedAt.current && undoKey !== dismissedUndo;
   useEffect(() => {
     if (stashId && !stashes.some((stash) => stash.id === stashId)) {
       setStashId(null);
@@ -401,7 +406,7 @@ export function RepoDetail({
           </p>
         ) : null}
       </header>
-      {undo && undoKey !== dismissedUndo ? <UndoBanner undo={undo} busy={busy} onUndo={onUndo} onDismiss={() => setDismissedUndo(undoKey)} /> : null}
+      {showUndoBanner && undo ? <UndoBanner undo={undo} busy={busy} onUndo={onUndo} onDismiss={() => setDismissedUndo(undoKey)} /> : null}
       {graphOpen ? (
         <GitGraph
           path={path}

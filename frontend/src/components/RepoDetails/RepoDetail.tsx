@@ -1,9 +1,10 @@
-import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, Loader2, RefreshCw, Upload } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AiPrompts, LastCommit, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
+import type { AiPrompts, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
 import type { EditorId } from "../../lib/editors";
 import { fileDiff, stashFileSides, stashFiles as listStashFiles } from "../../lib/git-client";
 import { patchForPath } from "../../lib/diff";
+import { pullRequestAvailability, type RunPullRequestAction } from "../../lib/pull-requests";
 import { baseName, messageOf } from "../../lib/tree";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
@@ -13,6 +14,7 @@ import { PublishDialog } from "../Dialogs/PublishDialog";
 import { DiffView } from "../DiffView";
 import { StashFileCompare } from "./ChangedFiles/StashFileCompare";
 import { GitGraph } from "../GitGraph/GitGraph";
+import { PullRequests } from "../PullRequests/PullRequests";
 import { UndoBanner } from "../UndoBanner";
 
 function CommitCountBadge({ id, count, tone }: { id: string; count: number; tone: "pull" | "push" }) {
@@ -75,6 +77,14 @@ type RepoDetailProps = {
   menuEditors: readonly EditorId[];
   graphOpen: boolean;
   onToggleGraph: () => void;
+  prsOpen: boolean;
+  onTogglePrs: () => void;
+  prCounts: PullRequestCounts | null;
+  prFocus: { number: number | null; nonce: number };
+  onOpenPr: (number: number) => void;
+  onCreatePr: () => void;
+  runPr: RunPullRequestAction;
+  onPrChanged: () => void;
   onOpenBranches: () => void;
   undo: UndoSummary | null;
   onUndo: () => void;
@@ -116,6 +126,14 @@ export function RepoDetail({
   menuEditors,
   graphOpen,
   onToggleGraph,
+  prsOpen,
+  onTogglePrs,
+  prCounts,
+  prFocus,
+  onOpenPr,
+  onCreatePr,
+  runPr,
+  onPrChanged,
   onOpenBranches,
   undo,
   onUndo,
@@ -293,6 +311,10 @@ export function RepoDetail({
       ? `Pull ${commitCountLabel(behind)}. A branch that is ahead is merged.`
       : "Pull the default branch. A branch that is ahead is merged.";
   const graphRefreshToken = status ? `${status.branch}:${status.ahead}:${status.behind}:${status.dirty ? 1 : 0}` : "";
+  const githubRepo = status !== null && status.github === true && !status.gist && !status.error;
+  const prAvailability = pullRequestAvailability(status);
+  const branchPr = prCounts?.currentBranchPr ?? null;
+  const openPrs = prCounts?.open ?? 0;
 
   return (
     <section id="repo-detail" className="flex min-w-0 flex-1 flex-col bg-zinc-950">
@@ -335,6 +357,24 @@ export function RepoDetail({
                 </Button>
               </span>
             ) : null}
+            {githubRepo && branchPr !== null ? (
+              <Button
+                id="repo-branch-pr-button"
+                variant="secondary"
+                size="sm"
+                className="text-emerald-300"
+                onClick={() => onOpenPr(branchPr)}
+                title={`Open pull request #${branchPr} for ${status?.branch ?? "this branch"}`}
+              >
+                <GitPullRequest id="repo-branch-pr-icon" className="size-3.5" />
+                <span id="repo-branch-pr-label">PR #{branchPr}</span>
+              </Button>
+            ) : githubRepo && prAvailability.canCreate ? (
+              <Button id="repo-create-pr-button" variant="secondary" size="sm" onClick={onCreatePr} disabled={busy} title={prAvailability.reason}>
+                <GitPullRequestCreate id="repo-create-pr-icon" className="size-3.5" />
+                <span id="repo-create-pr-label">Create PR</span>
+              </Button>
+            ) : null}
             {published ? (
               <>
                 <Button id="repo-pull-button" variant="primary" size="sm" onClick={onPull} disabled={busy} title={pullTitle}>
@@ -359,6 +399,19 @@ export function RepoDetail({
             <GitGraphIcon className="size-3.5" />
             <span className="ml-1 text-[8px] ">Commit Graph</span>
           </Badge>
+          {githubRepo ? (
+            <Badge id="badge-pull-requests" tone={prsOpen ? "violet" : "grey"} title="Pull requests on GitHub" pressed={prsOpen} onClick={onTogglePrs}>
+              <GitPullRequest id="badge-pull-requests-icon" className="size-3.5" />
+              <span id="badge-pull-requests-label" className="ml-1 text-[8px]">
+                Pull Requests
+              </span>
+              {openPrs > 0 ? (
+                <span id="badge-pull-requests-count" className="ml-1 rounded-full bg-emerald-900 px-1 text-[10px] leading-4 text-emerald-200 tabular-nums">
+                  {openPrs}
+                </span>
+              ) : null}
+            </Badge>
+          ) : null}
           <button
             id="badge-branch"
             type="button"
@@ -407,7 +460,20 @@ export function RepoDetail({
         ) : null}
       </header>
       {showUndoBanner && undo ? <UndoBanner undo={undo} busy={busy} onUndo={onUndo} onDismiss={() => setDismissedUndo(undoKey)} /> : null}
-      {graphOpen ? (
+      {prsOpen && githubRepo ? (
+        <PullRequests
+          path={path}
+          refreshToken={status ? `${status.branch}:${status.upstream ?? ""}:${status.ahead}` : ""}
+          busy={busy}
+          focusNumber={prFocus.number}
+          focusNonce={prFocus.nonce}
+          canCreate={prAvailability.canCreate}
+          createTitle={prAvailability.reason}
+          onCreate={onCreatePr}
+          run={runPr}
+          onChanged={onPrChanged}
+        />
+      ) : graphOpen ? (
         <GitGraph
           path={path}
           refreshToken={graphRefreshToken}

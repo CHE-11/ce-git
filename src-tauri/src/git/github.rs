@@ -1,12 +1,239 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::settings::{clean_account, read_git_settings, redact_secrets};
 
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: u32 = 10;
+const API_ROOT: &str = "https://api.github.com";
+const AUTH_TTL: Duration = Duration::from_secs(600);
+const SIGN_IN_AGAIN: &str = "GitHub rejected the saved sign-in. Sign in again from Settings.";
+
+struct CachedAuth {
+    requested: String,
+    account: String,
+    token: String,
+    at: Instant,
+}
+
+// Tokens stay in memory only, so each PR action does not start `git credential fill`.
+static AUTH_CACHE: Mutex<Vec<CachedAuth>> = Mutex::new(Vec::new());
+
+/// An authenticated GitHub API client for one signed-in account.
+pub(crate) struct GithubSession {
+    pub account: String,
+    token: String,
+    client: reqwest::Client,
+}
+
+impl GithubSession {
+    pub(crate) async fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        action: &str,
+    ) -> Result<String, String> {
+        let mut request = self
+            .client
+            .request(method, format!("{API_ROOT}{path}"))
+            .header("User-Agent", "ce-git")
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .bearer_auth(&self.token);
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| format!("Could not reach GitHub: {error}"))?;
+        if response.status().is_redirection() {
+            return Err(format!("{action}: GitHub redirected the request."));
+        }
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            if status.as_u16() == 401 {
+                forget_cached_auth();
+            }
+            return Err(request_error(action, status.as_u16(), &text));
+        }
+        Ok(text)
+    }
+
+    pub(crate) async fn get_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        action: &str,
+    ) -> Result<T, String> {
+        let body = self.request(reqwest::Method::GET, path, None, action).await?;
+        serde_json::from_str(&body).map_err(|_| format!("{action}: GitHub returned an unexpected reply."))
+    }
+
+    /// Reads a paginated list. `path` must already contain a query string.
+    pub(crate) async fn get_pages(
+        &self,
+        path: &str,
+        max_pages: u32,
+        action: &str,
+    ) -> Result<(Vec<serde_json::Value>, bool), String> {
+        let mut items = Vec::new();
+        for page in 1..=max_pages {
+            let values: Vec<serde_json::Value> = self
+                .get_json(&format!("{path}&per_page={PAGE_SIZE}&page={page}"), action)
+                .await?;
+            let full = values.len() >= PAGE_SIZE;
+            items.extend(values);
+            if !full {
+                return Ok((items, false));
+            }
+        }
+        Ok((items, true))
+    }
+
+    /// Runs a GraphQL query. With `allow_partial`, data is returned even when some fields failed.
+    pub(crate) async fn graphql(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+        action: &str,
+        allow_partial: bool,
+    ) -> Result<serde_json::Value, String> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let text = self
+            .request(reqwest::Method::POST, "/graphql", Some(&body), action)
+            .await?;
+        let mut reply: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|_| format!("{action}: GitHub returned an unexpected reply."))?;
+        let errors = graphql_errors(&reply);
+        let data = reply
+            .get_mut("data")
+            .map(serde_json::Value::take)
+            .unwrap_or(serde_json::Value::Null);
+        match errors {
+            Some(message) if !allow_partial || data.is_null() => {
+                Err(format!("{action}: {}", redact_credential_text(&message)))
+            }
+            _ if data.is_null() => Err(format!("{action}: GitHub returned no data.")),
+            _ => Ok(data),
+        }
+    }
+}
+
+fn graphql_errors(reply: &serde_json::Value) -> Option<String> {
+    let errors = reply.get("errors")?.as_array()?;
+    let messages: Vec<&str> = errors
+        .iter()
+        .filter_map(|error| error.get("message").and_then(|message| message.as_str()))
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .collect();
+    if messages.is_empty() {
+        None
+    } else {
+        Some(messages.join("; "))
+    }
+}
+
+/// A session for `preferred` when that account is signed in, otherwise for the first account.
+pub(crate) fn github_session(preferred: &str) -> Result<GithubSession, String> {
+    let requested = preferred.trim().to_ascii_lowercase();
+    if let Ok(cache) = AUTH_CACHE.lock() {
+        if let Some(hit) = cache
+            .iter()
+            .find(|entry| entry.requested == requested && entry.at.elapsed() < AUTH_TTL)
+        {
+            return Ok(GithubSession {
+                account: hit.account.clone(),
+                token: hit.token.clone(),
+                client: github_client()?,
+            });
+        }
+    }
+    let prepared = match prepare_github_repos(preferred) {
+        Ok(prepared) => prepared,
+        Err(_) if !requested.is_empty() => prepare_github_repos("")?,
+        Err(error) => return Err(error),
+    };
+    let Some(token) = prepared.token else {
+        return Err(prepared
+            .notice
+            .unwrap_or_else(|| "No GitHub account is signed in. Sign in from Settings.".into()));
+    };
+    if let Ok(mut cache) = AUTH_CACHE.lock() {
+        cache.retain(|entry| entry.requested != requested && entry.at.elapsed() < AUTH_TTL);
+        cache.push(CachedAuth {
+            requested,
+            account: prepared.account.clone(),
+            token: token.clone(),
+            at: Instant::now(),
+        });
+    }
+    Ok(GithubSession {
+        account: prepared.account,
+        token,
+        client: github_client()?,
+    })
+}
+
+pub(crate) fn forget_cached_auth() {
+    if let Ok(mut cache) = AUTH_CACHE.lock() {
+        cache.clear();
+    }
+}
+
+/// A readable error for a failed GitHub API call. Tokens never appear in it.
+pub(crate) fn request_error(action: &str, status: u16, body: &str) -> String {
+    if status == 401 {
+        return SIGN_IN_AGAIN.into();
+    }
+    if status == 404 {
+        return format!(
+            "{action}: GitHub could not find it, or the signed-in account cannot see this repository."
+        );
+    }
+    let parsed = serde_json::from_str::<serde_json::Value>(body).ok();
+    let message = parsed
+        .as_ref()
+        .and_then(|value| value.get("message"))
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|message| !message.is_empty())
+        .map(str::to_string);
+    let details: Vec<String> = parsed
+        .as_ref()
+        .and_then(|value| value.get("errors"))
+        .and_then(|value| value.as_array())
+        .map(|errors| {
+            errors
+                .iter()
+                .filter_map(|error| {
+                    error
+                        .get("message")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                        .or_else(|| {
+                            let field = error.get("field")?.as_str()?;
+                            let code = error.get("code")?.as_str()?;
+                            Some(format!("{field} {code}"))
+                        })
+                })
+                .filter(|detail| !detail.trim().is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut detail = message.unwrap_or_else(|| format!("HTTP {status}"));
+    if !details.is_empty() {
+        detail = format!("{detail} ({})", details.join("; "));
+    }
+    format!("{action}: {}", redact_credential_text(&detail))
+}
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -562,7 +789,7 @@ fn accept_repo(repo: ApiRepo) -> Option<GithubRepo> {
     })
 }
 
-fn valid_full_name(name: &str) -> bool {
+pub(crate) fn valid_full_name(name: &str) -> bool {
     let mut parts = name.split('/');
     let Some(owner) = parts.next() else {
         return false;

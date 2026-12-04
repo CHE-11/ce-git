@@ -39,6 +39,7 @@ fn save_git_settings(
 
 #[tauri::command]
 async fn git_sign_in(username: String) -> Result<git::GitSettings, String> {
+    git::forget_cached_auth();
     tauri::async_runtime::spawn_blocking(move || git::git_sign_in(username))
         .await
         .map_err(|error| error.to_string())?
@@ -46,6 +47,7 @@ async fn git_sign_in(username: String) -> Result<git::GitSettings, String> {
 
 #[tauri::command]
 fn git_sign_out(account: String) -> Result<git::GitSettings, String> {
+    git::forget_cached_auth();
     git::git_sign_out(account)
 }
 
@@ -378,6 +380,91 @@ async fn list_github_gists(account: String) -> Result<git::GithubGists, String> 
 }
 
 #[tauri::command]
+async fn list_pull_requests(
+    path: String,
+    state: String,
+    filter: String,
+) -> Result<git::PullRequestList, String> {
+    git::list_pull_requests(path, state, filter).await
+}
+
+#[tauri::command]
+async fn pull_request_detail(path: String, number: u64) -> Result<git::PullRequestDetail, String> {
+    git::pull_request_detail(path, number).await
+}
+
+#[tauri::command]
+async fn pull_request_counts(paths: Vec<String>) -> Result<Vec<git::PullRequestCounts>, String> {
+    Ok(git::pull_request_counts(paths).await)
+}
+
+#[tauri::command]
+async fn create_pull_request(
+    path: String,
+    request: git::CreatePullRequestRequest,
+) -> Result<git::CreatedPullRequest, String> {
+    git::create_pull_request(path, request).await
+}
+
+#[tauri::command]
+async fn merge_pull_request(
+    path: String,
+    request: git::MergePullRequestRequest,
+) -> Result<String, String> {
+    git::merge_pull_request(path, request).await
+}
+
+#[tauri::command]
+async fn review_pull_request(
+    path: String,
+    number: u64,
+    event: String,
+    body: String,
+) -> Result<String, String> {
+    git::review_pull_request(path, number, event, body).await
+}
+
+#[tauri::command]
+async fn comment_pull_request(path: String, number: u64, body: String) -> Result<String, String> {
+    git::comment_pull_request(path, number, body).await
+}
+
+#[tauri::command]
+async fn update_pull_request(
+    path: String,
+    request: git::UpdatePullRequestRequest,
+) -> Result<String, String> {
+    git::update_pull_request(path, request).await
+}
+
+#[tauri::command]
+async fn set_pull_request_draft(path: String, number: u64, draft: bool) -> Result<String, String> {
+    git::set_pull_request_draft(path, number, draft).await
+}
+
+#[tauri::command]
+async fn checkout_pull_request(path: String, number: u64) -> Result<String, String> {
+    git::checkout_pull_request(path, number).await
+}
+
+#[tauri::command]
+async fn generate_pull_request_description(
+    app: tauri::AppHandle,
+    path: String,
+    base: String,
+    prompt: String,
+) -> Result<ai::GeneratedCommit, String> {
+    ai::generate_pull_request_description(app, path, base, prompt).await
+}
+
+#[tauri::command]
+async fn open_github_url(url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || files::open_github_url(&url))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn open_in_editor(path: String, editor: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::editor::open_in_editor(Path::new(&path), &editor)
@@ -699,6 +786,18 @@ pub fn run() {
             clone_repo,
             list_github_repos,
             list_github_gists,
+            list_pull_requests,
+            pull_request_detail,
+            pull_request_counts,
+            create_pull_request,
+            merge_pull_request,
+            review_pull_request,
+            comment_pull_request,
+            update_pull_request,
+            set_pull_request_draft,
+            checkout_pull_request,
+            generate_pull_request_description,
+            open_github_url,
             delete_path,
             list_stashes,
             stash_paths,

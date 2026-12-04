@@ -273,7 +273,7 @@ pub(super) fn branch_name(repo: &Path, name: &str) -> Result<String, String> {
     Ok(name)
 }
 
-fn clean_branch_name(name: &str) -> Result<String, String> {
+pub(super) fn clean_branch_name(name: &str) -> Result<String, String> {
     let name = name.trim();
     if name.is_empty() {
         return Err("Enter a branch name.".into());

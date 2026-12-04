@@ -6,7 +6,7 @@ use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
 
-use crate::git::collect_ai_context;
+use crate::git::{collect_ai_context, collect_pull_request_context};
 
 const STORE_FILE: &str = "openai.json";
 const KEY_NAME: &str = "apiKey";
@@ -137,34 +137,88 @@ pub async fn generate_commit_message(
         .map(|value| value.to_string_lossy().into_owned())
         .unwrap_or(path);
 
-    request_commit_message(&key, &model, &thinking, prompt.trim(), &name, &context).await
+    let content = request_completion(
+        &key,
+        &model,
+        &thinking,
+        &system_prompt(prompt.trim()),
+        &commit_user_message(&name, &context),
+        1200,
+    )
+    .await?;
+    split_commit(&content)
 }
 
-async fn request_commit_message(
+/// A pull request title and description for the commits on HEAD that are not on `base`.
+pub async fn generate_pull_request_description(
+    app: AppHandle,
+    path: String,
+    base: String,
+    prompt: String,
+) -> Result<GeneratedCommit, String> {
+    let key = resolve_key(&app)?;
+    let settings = ai_settings(&app);
+    if settings.model.trim().is_empty() {
+        return Err(MISSING_MODEL.into());
+    }
+    let path_buf = PathBuf::from(&path);
+    let context = tauri::async_runtime::spawn_blocking(move || {
+        collect_pull_request_context(&path_buf, &base)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or(path);
+    let content = request_completion(
+        &key,
+        &settings.model,
+        &settings.thinking,
+        &pull_request_system_prompt(&prompt),
+        &format!("Repository: {name}\n\n{context}"),
+        2000,
+    )
+    .await?;
+    split_commit(&content)
+}
+
+const PULL_REQUEST_PROMPT: &str = "You write GitHub pull request descriptions. Reply with the title on the first line, at most 72 characters, in plain words with no prefix such as `feat:`. After a blank line, write the body in GitHub markdown: a `## Summary` section of one to three sentences on what changed and why, then a `## Changes` section with short bullet points that group related files. Add a `## Testing` section only when the commits or diff show tests. The commit list is complete. A shortened diff is a sample. Do not invent details and do not wrap the reply in a code fence.";
+
+fn pull_request_system_prompt(custom: &str) -> String {
+    let custom = custom.trim();
+    if custom.is_empty() {
+        PULL_REQUEST_PROMPT.to_string()
+    } else {
+        format!("{PULL_REQUEST_PROMPT}\n\nAlso follow this style guidance where it fits a pull request:\n{custom}")
+    }
+}
+
+async fn request_completion(
     key: &str,
     model: &str,
     thinking: &str,
-    prompt: &str,
-    repo: &str,
-    context: &str,
-) -> Result<GeneratedCommit, String> {
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+) -> Result<String, String> {
     let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
+        .timeout(std::time::Duration::from_secs(90))
         .build()
         .map_err(|error| error.to_string())?;
 
     let mut body = serde_json::json!({
         "model": model,
         "reasoning_effort": thinking,
-        "max_completion_tokens": 1200,
+        "max_completion_tokens": max_tokens,
         "messages": [
             {
                 "role": "system",
-                "content": system_prompt(prompt)
+                "content": system
             },
             {
                 "role": "user",
-                "content": commit_user_message(repo, context)
+                "content": user
             }
         ]
     });
@@ -193,10 +247,10 @@ async fn request_commit_message(
         return Err(format!("OpenAI ({status}): {message}"));
     }
 
-    let content = payload["choices"][0]["message"]["content"]
+    payload["choices"][0]["message"]["content"]
         .as_str()
-        .ok_or("OpenAI returned an empty commit message")?;
-    split_commit(content)
+        .map(str::to_string)
+        .ok_or_else(|| "OpenAI returned an empty reply".to_string())
 }
 
 fn resolve_key(app: &AppHandle) -> Result<String, String> {

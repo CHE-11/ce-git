@@ -9,6 +9,7 @@ import { CloneGistDialog } from "./components/Dialogs/CloneGistDialog";
 import { CloneRepoDialog } from "./components/Dialogs/CloneRepoDialog";
 import { BranchDialog } from "./components/Dialogs/BranchDialog";
 import { CreateGistDialog } from "./components/Dialogs/CreateGistDialog";
+import { CreatePullRequestDialog } from "./components/Dialogs/CreatePullRequestDialog";
 import { CreateRepoDialog } from "./components/Dialogs/CreateRepoDialog";
 import { DirtyWorkDialog } from "./components/Dialogs/DirtyWorkDialog";
 import { ActivityLog } from "./components/ActivityLog";
@@ -23,6 +24,8 @@ import { StatusBar } from "./components/StatusBar";
 import { Toolbar } from "./components/Toolbar";
 import { useDevFeedback } from "./lib/dev-feedback";
 import { fileOpenMode, openInLabel, editorById } from "./lib/editors";
+import { withDefaultPrompts } from "./lib/commit-prompts";
+import { pullRequestAvailability } from "./lib/pull-requests";
 import { useAppUpdate } from "./lib/use-app-update";
 import { useWorkspace } from "./lib/use-workspace";
 import { pathEquals, type RepoTreeFilter } from "./lib/tree";
@@ -41,6 +44,9 @@ export function HomePage() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [prsOpen, setPrsOpen] = useState(false);
+  const [prFocus, setPrFocus] = useState<{ number: number | null; nonce: number }>({ number: null, nonce: 0 });
+  const [createPrRepo, setCreatePrRepo] = useState<string | null>(null);
   const [explorerPath, setExplorerPath] = useState<string | null>(null);
   const [branchRepo, setBranchRepo] = useState<string | null>(null);
   const [pullPhase, setPullPhase] = useState<"confirm" | "running" | "done">("confirm");
@@ -78,6 +84,8 @@ export function HomePage() {
       commands: commandsOpen,
       restore: restoreOpen,
       graph: graphOpen,
+      pullRequests: prsOpen,
+      createPullRequest: createPrRepo,
       explorer: explorerPath,
       branch: branchRepo,
       aiReview: workspace.aiOpen,
@@ -126,6 +134,20 @@ export function HomePage() {
     }
   };
   const matchStatus = matchRepo ? workspace.statuses[matchRepo] : undefined;
+  const activePrs = pullRequestAvailability(workspace.activeStatus);
+  const activeOnGithub = workspace.activeStatus?.github === true && !workspace.activeStatus.gist;
+  const openPullRequests = (number: number | null) => {
+    setExplorerPath(null);
+    setGraphOpen(false);
+    setPrsOpen(true);
+    setPrFocus((current) => ({ number, nonce: current.nonce + 1 }));
+  };
+  const openCreatePullRequest = () => {
+    if (!busy && workspace.activePath && activePrs.canCreate) {
+      setCreatePrRepo(workspace.activePath);
+    }
+  };
+  const createPrStatus = createPrRepo ? workspace.statuses[createPrRepo] : undefined;
   const hasRoots = workspace.rootPaths.length > 0;
   const hasRepos = workspace.repos.length > 0;
   const hasActive = workspace.activePath !== null;
@@ -394,12 +416,31 @@ export function HomePage() {
       },
     },
     {
+      id: "view-pull-requests",
+      label: "View pull requests",
+      group: "Active repo",
+      keywords: "pr github review merge approve",
+      disabled: !hasActive || !activeOnGithub,
+      run: () => openPullRequests(null),
+    },
+    {
+      id: "create-pull-request",
+      label: "Create pull request",
+      group: "Active repo",
+      keywords: "pr github open new review",
+      disabled: busy || !hasActive || !activePrs.canCreate,
+      run: openCreatePullRequest,
+    },
+    {
       id: "commit-graph",
       label: "Go back to an older commit",
       group: "Active repo",
       keywords: "history graph reset revert cherry pick branch from commit",
       disabled: !hasActive,
-      run: () => setGraphOpen(true),
+      run: () => {
+        setPrsOpen(false);
+        setGraphOpen(true);
+      },
     },
     ...([1, 2, 3] as const).flatMap((slot) => {
       const prompt = workspace.commitPrompts[slot - 1]?.trim();
@@ -468,6 +509,7 @@ export function HomePage() {
           rootPaths={workspace.rootPaths}
           onAddRoot={() => void workspace.addRootFolder()}
           statuses={workspace.statuses}
+          prCounts={workspace.prCounts}
           activePath={workspace.activePath}
           discovering={workspace.discovering}
           onOpen={(path) => {
@@ -532,7 +574,31 @@ export function HomePage() {
           onPublish={workspace.publishActive}
           menuEditors={workspace.menuEditors}
           graphOpen={graphOpen}
-          onToggleGraph={() => setGraphOpen((open) => !open)}
+          onToggleGraph={() => {
+            setPrsOpen(false);
+            setGraphOpen((open) => !open);
+          }}
+          prsOpen={prsOpen}
+          onTogglePrs={() => {
+            if (prsOpen) {
+              setPrsOpen(false);
+            } else {
+              openPullRequests(null);
+            }
+          }}
+          prCounts={workspace.activePrCounts}
+          prFocus={prFocus}
+          onOpenPr={(number) => openPullRequests(number)}
+          onCreatePr={openCreatePullRequest}
+          runPr={(work) => {
+            const repo = workspace.activePath;
+            return repo ? workspace.runPullRequestAction(repo, work) : Promise.resolve({ ok: false as const, error: "Select a repository first." });
+          }}
+          onPrChanged={() => {
+            if (workspace.activePath) {
+              workspace.refreshPrCounts([workspace.activePath]);
+            }
+          }}
           onOpenBranches={() => {
             if (workspace.activePath) {
               openBranches(workspace.activePath);
@@ -672,6 +738,30 @@ export function HomePage() {
           onClose={() => setBranchRepo(null)}
           onCheckout={(name) => workspace.checkoutBranch(branchRepo, name)}
           onCreate={(name) => workspace.createBranch(branchRepo, name)}
+        />
+      ) : null}
+
+      {createPrRepo && createPrStatus ? (
+        <CreatePullRequestDialog
+          key={createPrRepo}
+          repoPath={createPrRepo}
+          status={createPrStatus}
+          headCommit={workspace.activePath && pathEquals(workspace.activePath, createPrRepo) ? workspace.headCommit : null}
+          prompt={withDefaultPrompts(workspace.commitPrompts)[workspace.selectedPrompt - 1]?.trim() ?? ""}
+          openaiReady={workspace.openaiReady}
+          onClose={() => setCreatePrRepo(null)}
+          onCreate={async (request) => {
+            const repo = createPrRepo;
+            const result = await workspace.createPullRequest(repo, request);
+            if (!result.ok) {
+              return result.error;
+            }
+            setCreatePrRepo(null);
+            if (workspace.activePath && pathEquals(workspace.activePath, repo)) {
+              openPullRequests(result.created.number);
+            }
+            return null;
+          }}
         />
       ) : null}
 

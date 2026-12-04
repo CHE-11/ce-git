@@ -1,6 +1,6 @@
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronRight, GitPullRequest } from "lucide-react";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
-import type { RepoStatus, TreeNode } from "../../../../types/git";
+import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
 import { domId, repoMatchesFilter, type RepoTreeFilter } from "../../lib/tree";
 import { cn } from "../../lib/cn";
 
@@ -16,6 +16,7 @@ type RepoTreeNodeProps = {
   node: TreeNode;
   depth: number;
   statuses: Record<string, RepoStatus>;
+  prCounts?: Record<string, PullRequestCounts>;
   activePath: string | null;
   collapsed: Record<string, boolean>;
   rootPath?: string | null;
@@ -40,6 +41,7 @@ export function RepoTreeNode({
   node,
   depth,
   statuses,
+  prCounts,
   activePath,
   collapsed,
   rootPath,
@@ -62,6 +64,7 @@ export function RepoTreeNode({
   const rowId = domId("tree-row", node.path);
   const isRepo = node.kind === "repo";
   const status = isRepo ? statuses[node.path] : undefined;
+  const openPrs = isRepo ? (prCounts?.[node.path]?.open ?? 0) : 0;
   const active = node.path === activePath;
   const rootLockedOpen = depth === 0 && !allowRootCollapse;
   const showGuide = folderIndicator && !rootLockedOpen;
@@ -218,6 +221,16 @@ export function RepoTreeNode({
                     {status.behind}
                   </span>
                 ) : null}
+                {openPrs > 0 ? (
+                  <span
+                    id={domId("tree-prs", node.path)}
+                    className="inline-flex items-center gap-0.5 text-emerald-400"
+                    title={`${openPrs} open pull request${openPrs === 1 ? "" : "s"}`}
+                  >
+                    <GitPullRequest id={domId("tree-prs-icon", node.path)} className="size-3" />
+                    {openPrs}
+                  </span>
+                ) : null}
                 {status.gist && !status.error ? (
                   <span id={domId("tree-gist", node.path)} className="text-sky-300" title="GitHub gist">
                     gist
@@ -286,6 +299,7 @@ export function RepoTreeNode({
               node={child}
               depth={depth + 1}
               statuses={statuses}
+              prCounts={prCounts}
               activePath={activePath}
               collapsed={collapsed}
               contextPath={contextPath}

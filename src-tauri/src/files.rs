@@ -239,6 +239,20 @@ pub fn open_with_default(path: &Path) -> Result<(), String> {
     start_default(&display_path(path))
 }
 
+/// Opens a github.com page in the default browser. Other URLs are refused.
+pub fn open_github_url(url: &str) -> Result<(), String> {
+    let url = url.trim();
+    let allowed = url.starts_with("https://github.com/")
+        && url.len() <= 2048
+        && url
+            .chars()
+            .all(|character| character.is_ascii_graphic() && !matches!(character, '"' | '\'' | '`' | '\\' | '<' | '>' | '^' | '|'));
+    if !allowed {
+        return Err("Only github.com links can be opened.".into());
+    }
+    start_default(Path::new(url))
+}
+
 fn reveal_existing(path: &Path, select_file: bool) -> Result<(), String> {
     #[cfg(windows)]
     {

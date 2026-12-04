@@ -7,6 +7,7 @@ mod discover;
 mod github;
 mod graph;
 mod history;
+mod pull_request;
 mod search;
 mod settings;
 mod stash;
@@ -78,7 +79,15 @@ pub use diff::{
 pub use discover::{TreeNode, discover};
 pub use github::{GithubGists, GithubRepos};
 pub(crate) use github::{
-    clone_url_for_account, fetch_github_gists, fetch_github_repos, prepare_github_repos, publish_gist,
+    clone_url_for_account, fetch_github_gists, fetch_github_repos, forget_cached_auth,
+    prepare_github_repos, publish_gist,
+};
+pub use pull_request::{
+    CreatePullRequestRequest, CreatedPullRequest, MergePullRequestRequest, PullRequestCounts,
+    PullRequestDetail, PullRequestList, UpdatePullRequestRequest, checkout_pull_request,
+    collect_pull_request_context, comment_pull_request, create_pull_request, list_pull_requests,
+    merge_pull_request, pull_request_counts, pull_request_detail, review_pull_request,
+    set_pull_request_draft, update_pull_request,
 };
 pub use graph::{RepoGraph, repo_graph};
 pub use search::{RepoSearchResult, search_repos};

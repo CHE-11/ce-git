@@ -10,7 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import type { RepoStatus, TreeNode } from "../../../../types/git";
+import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import type { EditorId } from "../../lib/editors";
 import { countRemovedUnder, domId, filterRepoTree, hasNestedRepo, pathEquals, type RepoTreeFilter } from "../../lib/tree";
@@ -85,6 +85,7 @@ type RepoTreeProps = {
   trees: TreeNode[];
   rootPaths: string[];
   statuses: Record<string, RepoStatus>;
+  prCounts?: Record<string, PullRequestCounts>;
   activePath: string | null;
   discovering: boolean;
   onOpen: (path: string) => void;
@@ -205,6 +206,7 @@ export function RepoTree({
   trees,
   rootPaths,
   statuses,
+  prCounts,
   activePath,
   discovering,
   onOpen,
@@ -540,6 +542,7 @@ export function RepoTree({
                   rootPath={node.path}
                   depth={0}
                   statuses={statuses}
+                  prCounts={prCounts}
                   activePath={activePath}
                   collapsed={collapsedView}
                   contextPath={menu?.node.path ?? null}

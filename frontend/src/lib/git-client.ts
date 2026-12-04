@@ -23,7 +23,17 @@ import type {
   GoBackPreview,
   LastCommit,
   OpenAiModel,
+  CreatedPullRequest,
+  CreatePullRequestRequest,
+  MergePullRequestRequest,
   PublishOptions,
+  PullRequestCounts,
+  PullRequestDetail,
+  PullRequestFilter,
+  PullRequestList,
+  PullRequestListState,
+  PullRequestReviewEvent,
+  UpdatePullRequestRequest,
   RepoBranch,
   RepoDiff,
   RepoGraph,
@@ -267,6 +277,54 @@ export function listGithubRepos(account: string) {
 
 export function listGithubGists(account: string) {
   return invoke<GithubGists>("list_github_gists", { account });
+}
+
+export function listPullRequests(path: string, state: PullRequestListState, filter: PullRequestFilter) {
+  return invoke<PullRequestList>("list_pull_requests", { path, state, filter });
+}
+
+export function pullRequestDetail(path: string, number: number) {
+  return invoke<PullRequestDetail>("pull_request_detail", { path, number });
+}
+
+export function pullRequestCounts(paths: string[]) {
+  return invoke<PullRequestCounts[]>("pull_request_counts", { paths });
+}
+
+export function createPullRequest(path: string, request: CreatePullRequestRequest) {
+  return invoke<CreatedPullRequest>("create_pull_request", { path, request });
+}
+
+export function mergePullRequest(path: string, request: MergePullRequestRequest) {
+  return invoke<string>("merge_pull_request", { path, request });
+}
+
+export function reviewPullRequest(path: string, number: number, event: PullRequestReviewEvent, body: string) {
+  return invoke<string>("review_pull_request", { path, number, event, body });
+}
+
+export function commentPullRequest(path: string, number: number, body: string) {
+  return invoke<string>("comment_pull_request", { path, number, body });
+}
+
+export function updatePullRequest(path: string, request: UpdatePullRequestRequest) {
+  return invoke<string>("update_pull_request", { path, request });
+}
+
+export function setPullRequestDraft(path: string, number: number, draft: boolean) {
+  return invoke<string>("set_pull_request_draft", { path, number, draft });
+}
+
+export function checkoutPullRequest(path: string, number: number) {
+  return invoke<string>("checkout_pull_request", { path, number });
+}
+
+export function generatePullRequestDescription(path: string, base: string, prompt: string) {
+  return invoke<GeneratedCommit>("generate_pull_request_description", { path, base, prompt });
+}
+
+export function openGithubUrl(url: string) {
+  return invoke<void>("open_github_url", { url });
 }
 
 export function deletePath(root: string, path: string) {

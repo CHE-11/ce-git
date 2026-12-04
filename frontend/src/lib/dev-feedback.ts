@@ -20,6 +20,8 @@ export type DevDialogs = {
   commands: boolean;
   restore: boolean;
   graph: boolean;
+  pullRequests: boolean;
+  createPullRequest: string | null;
   explorer: string | null;
   branch: string | null;
   aiReview: boolean;

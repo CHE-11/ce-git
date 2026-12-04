@@ -1,7 +1,8 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BulkStashResult, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
+import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
+import type { PullRequestActionResult } from "./pull-requests";
 import {
   aiSettings,
   amendCommit,
@@ -20,6 +21,8 @@ import {
   batchPush,
   checkoutBranch as checkoutBranchRequest,
   createBranch as createBranchRequest,
+  createPullRequest as createPullRequestRequest,
+  pullRequestCounts,
   dropStash,
   keepStashFile as keepStashFileRequest,
   publishGist,
@@ -219,6 +222,7 @@ export function useWorkspace() {
   const [treeStyle, setTreeStyle] = useState<TreeStyle>(readTreeStyle);
   const [defaultEditor, setDefaultEditor] = useState(readDefaultEditor);
   const [menuEditors, setMenuEditors] = useState(readMenuEditors);
+  const [prCounts, setPrCounts] = useState<Record<string, PullRequestCounts>>({});
 
   const sharedRef = useRef(false);
   const zoomRef = useRef(readZoom());
@@ -904,6 +908,7 @@ export function useWorkspace() {
     if (rootPathsRef.current.length > 0) {
       await reloadTrees(rootPathsRef.current, false, true);
       setDetailToken((token) => token + 1);
+      void loadPrCounts(repoPathsRef.current);
     }
   };
 
@@ -1218,11 +1223,78 @@ export function useWorkspace() {
     setDetailToken((token) => token + 1);
   };
 
+  /** Open pull request counts for `paths`. Repos without a GitHub origin or sign-in are left out. */
+  const loadPrCounts = useCallback(async (paths: readonly string[]) => {
+    if (paths.length === 0) {
+      return;
+    }
+    let rows: PullRequestCounts[];
+    try {
+      rows = await pullRequestCounts([...paths]);
+    } catch {
+      return;
+    }
+    setPrCounts((current) => {
+      const next = { ...current };
+      for (const path of paths) {
+        delete next[path];
+      }
+      for (const row of rows) {
+        next[row.path] = row;
+      }
+      return next;
+    });
+  }, []);
+
+  const repoPathsKey = repoPaths.join("\u0000");
+  useEffect(() => {
+    if (repoPathsRef.current.length > 0) {
+      void loadPrCounts(repoPathsRef.current);
+    }
+  }, [repoPathsKey, loadPrCounts]);
+
+  const logPullRequest = (repo: string, status: BatchStatus, message: string) => {
+    setLogs((current) => reduceLog(current, { repo: baseName(repo), path: repo, action: "pull-request", status, message }));
+  };
+
+  /** Run a pull request action on `repo`, log it, and refresh the repository and its PR count. */
+  const runPullRequestAction = async (repo: string, work: () => Promise<string>): Promise<PullRequestActionResult> => {
+    beginWork("pull-request");
+    logPullRequest(repo, "running", "Working…");
+    try {
+      const message = await work();
+      logPullRequest(repo, "ok", message);
+      await refreshRepo(repo).catch(() => undefined);
+      void loadPrCounts([repo]);
+      return { ok: true, message };
+    } catch (caught) {
+      const failure = messageOf(caught);
+      logPullRequest(repo, "failed", failure);
+      return { ok: false, error: failure };
+    } finally {
+      endWork();
+    }
+  };
+
+  /** Pushes the branch when needed and opens a pull request. Resolves to the new PR or an error. */
+  const createPullRequest = async (repo: string, request: CreatePullRequestRequest): Promise<{ ok: true; created: CreatedPullRequest } | { ok: false; error: string }> => {
+    let created: CreatedPullRequest | null = null;
+    const result = await runPullRequestAction(repo, async () => {
+      created = await createPullRequestRequest(repo, request);
+      return created.message;
+    });
+    if (!result.ok) {
+      return result;
+    }
+    return created ? { ok: true, created } : { ok: false, error: "GitHub did not return the new pull request." };
+  };
+
   const refreshActive = async () => {
     const repo = activePathRef.current;
     if (!repo) {
       return;
     }
+    void loadPrCounts([repo]);
     setRefreshingPath(repo);
     setError(null);
     interactionEpoch.current += 1;
@@ -1995,6 +2067,11 @@ export function useWorkspace() {
     refreshActive,
     checkoutBranch,
     createBranch,
+    prCounts,
+    activePrCounts: activePath ? (prCounts[activePath] ?? null) : null,
+    refreshPrCounts: (paths: string[]) => void loadPrCounts(paths),
+    runPullRequestAction,
+    createPullRequest,
     refreshingActive: refreshingPath !== null && activePath !== null && pathEquals(refreshingPath, activePath),
     selectRepo,
     selectRepos,

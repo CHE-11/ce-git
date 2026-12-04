@@ -209,6 +209,16 @@ async fn create_branch(repo: String, name: String) -> Result<(), String> {
     spawn_git(move || git::create_branch(Path::new(&repo), &name)).await?
 }
 
+#[tauri::command]
+async fn delete_branch(
+    repo: String,
+    name: String,
+    force: bool,
+    remote: bool,
+) -> Result<git::BranchDeletion, String> {
+    spawn_git(move || git::delete_branch(Path::new(&repo), &name, force, remote)).await?
+}
+
 async fn spawn_git<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, String> {
@@ -769,6 +779,7 @@ pub fn run() {
             list_branches,
             checkout_branch,
             create_branch,
+            delete_branch,
             search_repos,
             generate_commit_message,
             batch_pull,

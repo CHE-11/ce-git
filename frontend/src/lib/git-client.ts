@@ -6,6 +6,7 @@ import type {
   AppRelease,
   AppSettings,
   BatchProgress,
+  BranchDeletion,
   BulkStashResult,
   CommitDiff,
   CommitRequest,
@@ -184,6 +185,10 @@ export function checkoutBranch(repo: string, name: string) {
 
 export function createBranch(repo: string, name: string) {
   return invoke<void>("create_branch", { repo, name });
+}
+
+export function deleteBranch(repo: string, name: string, force: boolean, remote: boolean) {
+  return invoke<BranchDeletion>("delete_branch", { repo, name, force, remote });
 }
 
 export function repoGraph(path: string, limit: number) {

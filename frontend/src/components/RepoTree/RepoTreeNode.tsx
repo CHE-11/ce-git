@@ -178,6 +178,16 @@ export function RepoTreeNode({
         >
           {node.name}
         </span>
+        {openPrs > 0 ? (
+          <span
+            id={domId("tree-prs", node.path)}
+            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-emerald-400"
+            title={`${openPrs} open pull request${openPrs === 1 ? "" : "s"}`}
+          >
+            <GitPullRequest id={domId("tree-prs-icon", node.path)} className="size-3" />
+            {openPrs}
+          </span>
+        ) : null}
         {showRootPath || status || trailing || folderDirty || folderBehind ? (
           <span id={domId("tree-aside", node.path)} className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
             {showRootPath ? (
@@ -195,7 +205,7 @@ export function RepoTreeNode({
                 <button
                   id={domId("tree-branch", node.path)}
                   type="button"
-                  title="Switch branch or create a new one for the current changes"
+                  title="Switch, create, or delete branches"
                   aria-haspopup="dialog"
                   disabled={actionsDisabled}
                   onClick={(event) => {
@@ -219,16 +229,6 @@ export function RepoTreeNode({
                     title={`${status.behind} remote commit${status.behind === 1 ? "" : "s"} not local`}
                   >
                     {status.behind}
-                  </span>
-                ) : null}
-                {openPrs > 0 ? (
-                  <span
-                    id={domId("tree-prs", node.path)}
-                    className="inline-flex items-center gap-0.5 text-emerald-400"
-                    title={`${openPrs} open pull request${openPrs === 1 ? "" : "s"}`}
-                  >
-                    <GitPullRequest id={domId("tree-prs-icon", node.path)} className="size-3" />
-                    {openPrs}
                   </span>
                 ) : null}
                 {status.gist && !status.error ? (

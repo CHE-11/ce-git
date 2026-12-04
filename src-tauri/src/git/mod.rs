@@ -15,7 +15,7 @@ mod status;
 mod sync;
 mod undo;
 
-pub use branch::{RepoBranch, checkout_branch, create_branch, list_branches};
+pub use branch::{BranchDeletion, RepoBranch, checkout_branch, create_branch, delete_branch, list_branches};
 pub use changes::{contained_path, discard_change, discard_changes, ignore_change, restore_commit};
 pub use command::git_available;
 

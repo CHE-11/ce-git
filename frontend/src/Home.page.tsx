@@ -738,6 +738,7 @@ export function HomePage() {
           onClose={() => setBranchRepo(null)}
           onCheckout={(name) => workspace.checkoutBranch(branchRepo, name)}
           onCreate={(name) => workspace.createBranch(branchRepo, name)}
+          onDelete={(name, force, remote) => workspace.deleteBranch(branchRepo, name, force, remote)}
         />
       ) : null}
 

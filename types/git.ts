@@ -51,6 +51,12 @@ export interface RepoBranch {
   upstream: string | null;
 }
 
+export interface BranchDeletion {
+  /** The local branch has unmerged commits, so nothing was deleted. Retry with `force`. */
+  unmerged: boolean;
+  remoteDeleted: boolean;
+}
+
 export interface FileChange {
   path: string;
   previousPath?: string | null;

@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
+import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BranchDeletion, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
 import type { PullRequestActionResult } from "./pull-requests";
 import {
   aiSettings,
@@ -21,6 +21,7 @@ import {
   batchPush,
   checkoutBranch as checkoutBranchRequest,
   createBranch as createBranchRequest,
+  deleteBranch as deleteBranchRequest,
   createPullRequest as createPullRequestRequest,
   pullRequestCounts,
   dropStash,
@@ -1370,6 +1371,20 @@ export function useWorkspace() {
     }
   };
 
+  const deleteBranch = async (repo: string, name: string, force: boolean, remote: boolean): Promise<BranchDeletion> => {
+    beginWork("branch");
+    setError(null);
+    try {
+      const result = await deleteBranchRequest(repo, name, force, remote);
+      if (!result.unmerged) {
+        await refreshRepo(repo);
+      }
+      return result;
+    } finally {
+      endWork();
+    }
+  };
+
   const discardChanges = async (repo: string, files: FileChange[]) => {
     if (!repo || files.length === 0) {
       return;
@@ -2067,6 +2082,7 @@ export function useWorkspace() {
     refreshActive,
     checkoutBranch,
     createBranch,
+    deleteBranch,
     prCounts,
     activePrCounts: activePath ? (prCounts[activePath] ?? null) : null,
     refreshPrCounts: (paths: string[]) => void loadPrCounts(paths),

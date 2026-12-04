@@ -97,6 +97,138 @@ pub fn create_branch(repo: &Path, name: &str) -> Result<(), String> {
         .map_err(friendly_git_error)
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchDeletion {
+    /// The local branch has commits that are not merged, so nothing was deleted. Retry with `force`.
+    pub unmerged: bool,
+    pub remote_deleted: bool,
+}
+
+/// Delete a local branch, and with `remote` also its upstream branch. A remote name such as
+/// `origin/feature` deletes that branch on the remote.
+///
+/// Without `force`, a local branch that is not merged into HEAD or its upstream is left alone
+/// and the result reports `unmerged`.
+pub fn delete_branch(
+    repo: &Path,
+    name: &str,
+    force: bool,
+    remote: bool,
+) -> Result<BranchDeletion, String> {
+    ensure_repo(repo)?;
+    let name = clean_branch_name(name)?;
+    if ref_exists(repo, &format!("refs/heads/{name}")) {
+        return delete_local(repo, &name, force, remote);
+    }
+    if ref_exists(repo, &format!("refs/remotes/{name}")) {
+        let (remote_name, branch) = split_remote_ref(repo, &name)?;
+        push_delete(repo, &remote_name, &branch)?;
+        return Ok(BranchDeletion {
+            unmerged: false,
+            remote_deleted: true,
+        });
+    }
+    Err(format!("Branch {name} was not found."))
+}
+
+fn delete_local(
+    repo: &Path,
+    name: &str,
+    force: bool,
+    remote: bool,
+) -> Result<BranchDeletion, String> {
+    if current_name_is(repo, name)? {
+        return Err("Switch to another branch before deleting this one.".into());
+    }
+    let refname = format!("refs/heads/{name}");
+    let upstream = branch_upstream(repo, &refname)?;
+    if !force && !is_merged(repo, &refname, upstream.as_ref()) {
+        return Ok(BranchDeletion {
+            unmerged: true,
+            remote_deleted: false,
+        });
+    }
+    let mut remote_deleted = false;
+    if remote {
+        if let Some(upstream) = &upstream {
+            push_delete(repo, &upstream.remote, &upstream.merge)?;
+            remote_deleted = true;
+        }
+    }
+    git(repo, &["branch", "-D", "--", name])?;
+    Ok(BranchDeletion {
+        unmerged: false,
+        remote_deleted,
+    })
+}
+
+struct Upstream {
+    remote: String,
+    /// Branch ref on the remote, such as `refs/heads/feature`.
+    merge: String,
+    /// Remote-tracking ref, such as `refs/remotes/origin/feature`.
+    tracking: String,
+}
+
+fn branch_upstream(repo: &Path, refname: &str) -> Result<Option<Upstream>, String> {
+    let output = git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream)",
+            refname,
+        ],
+    )?;
+    let line = output.lines().next().unwrap_or("").trim();
+    let mut parts = line.split('\t');
+    let remote = parts.next().unwrap_or("").trim();
+    let merge = parts.next().unwrap_or("").trim();
+    let tracking = parts.next().unwrap_or("").trim();
+    // A remote of "." tracks another local branch, which has nothing to delete on a server.
+    if remote.is_empty() || remote == "." || merge.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Upstream {
+        remote: remote.to_string(),
+        merge: merge.to_string(),
+        tracking: tracking.to_string(),
+    }))
+}
+
+/// Same rule as `git branch -d`: merged into HEAD, or into the upstream when there is one.
+fn is_merged(repo: &Path, refname: &str, upstream: Option<&Upstream>) -> bool {
+    let into = |target: &str| git(repo, &["merge-base", "--is-ancestor", refname, target]).is_ok();
+    if into("HEAD") {
+        return true;
+    }
+    upstream.is_some_and(|upstream| {
+        !upstream.tracking.is_empty() && ref_exists(repo, &upstream.tracking) && into(&upstream.tracking)
+    })
+}
+
+/// `origin/feature` -> (`origin`, `feature`), preferring the longest remote name so a remote
+/// whose name contains `/` still splits correctly.
+fn split_remote_ref(repo: &Path, name: &str) -> Result<(String, String), String> {
+    let remotes = git(repo, &["remote"])?;
+    remotes
+        .lines()
+        .map(str::trim)
+        .filter(|remote| !remote.is_empty())
+        .filter_map(|remote| {
+            let branch = name.strip_prefix(remote)?.strip_prefix('/')?;
+            (!branch.is_empty()).then(|| (remote.to_string(), branch.to_string()))
+        })
+        .max_by_key(|(remote, _)| remote.len())
+        .ok_or_else(|| format!("No remote matches {name}."))
+}
+
+fn push_delete(repo: &Path, remote: &str, branch: &str) -> Result<(), String> {
+    git(repo, &["push", remote, "--delete", branch])
+        .map(|_| ())
+        .map_err(|error| format!("Could not delete the branch on {remote}: {error}"))
+}
+
 fn parse_ref_line(line: &str) -> Option<RepoBranch> {
     let line = line.trim();
     if line.is_empty() {
@@ -328,7 +460,7 @@ mod tests {
 
     use super::super::command::git;
     use super::super::status::current_branch;
-    use super::{BranchKind, checkout_branch, create_branch, list_branches};
+    use super::{BranchKind, checkout_branch, create_branch, delete_branch, list_branches, ref_exists};
 
     fn scratch(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -591,6 +723,77 @@ mod tests {
         assert_eq!(current.name, "saved");
         assert!(!current.detached);
         assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "two\n");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_branch_removes_a_merged_branch_and_refuses_the_current_one() {
+        let root = scratch("branch-delete");
+        let repo = root.join("repo");
+        init_repo(&repo);
+        commit_file(&repo, "README.md", "one\n", "initial");
+        run_git(&repo, &["branch", "merged"]);
+
+        let current = delete_branch(&repo, "main", false, false).unwrap_err();
+        assert!(current.contains("Switch to another branch"), "{current}");
+        assert!(ref_exists(&repo, "refs/heads/main"));
+
+        let deleted = delete_branch(&repo, "merged", false, false).unwrap();
+        assert!(!deleted.unmerged);
+        assert!(!deleted.remote_deleted);
+        assert!(!ref_exists(&repo, "refs/heads/merged"));
+
+        let missing = delete_branch(&repo, "merged", false, false).unwrap_err();
+        assert!(missing.contains("not found"), "{missing}");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_branch_needs_force_for_unmerged_work() {
+        let root = scratch("branch-delete-unmerged");
+        let repo = root.join("repo");
+        init_repo(&repo);
+        commit_file(&repo, "README.md", "one\n", "initial");
+        run_git(&repo, &["checkout", "-b", "feature"]);
+        commit_file(&repo, "FEATURE.md", "feature\n", "feature");
+        run_git(&repo, &["checkout", "main"]);
+
+        let first = delete_branch(&repo, "feature", false, false).unwrap();
+        assert!(first.unmerged);
+        assert!(ref_exists(&repo, "refs/heads/feature"));
+
+        let forced = delete_branch(&repo, "feature", true, false).unwrap();
+        assert!(!forced.unmerged);
+        assert!(!ref_exists(&repo, "refs/heads/feature"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_branch_can_remove_the_remote_branch_too() {
+        let root = scratch("branch-delete-remote");
+        let origin = root.join("origin");
+        init_repo(&origin);
+        commit_file(&origin, "README.md", "one\n", "initial");
+        run_git(&origin, &["branch", "feature"]);
+        run_git(&origin, &["branch", "other"]);
+
+        let clone = root.join("clone");
+        run_git(&root, &["clone", origin.to_str().unwrap(), "clone"]);
+        configure(&clone);
+        run_git(&clone, &["branch", "--track", "feature", "origin/feature"]);
+
+        let deleted = delete_branch(&clone, "feature", false, true).unwrap();
+        assert!(deleted.remote_deleted);
+        assert!(!ref_exists(&clone, "refs/heads/feature"));
+        assert!(!ref_exists(&clone, "refs/remotes/origin/feature"));
+        assert!(!ref_exists(&origin, "refs/heads/feature"));
+
+        let remote_only = delete_branch(&clone, "origin/other", false, false).unwrap();
+        assert!(remote_only.remote_deleted);
+        assert!(!ref_exists(&origin, "refs/heads/other"));
 
         let _ = fs::remove_dir_all(root);
     }

@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import { ChevronsDown, ChevronsUp, Search, X } from "lucide-react";
+import { ChevronsDown, ChevronsUp, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -24,7 +24,9 @@ import { TreeContextMenu } from "./TreeContextMenu";
 const DEFAULT_WIDTH = 352;
 const MIN_WIDTH = 224;
 const MAX_WIDTH = 640;
+const COLLAPSED_WIDTH = 40;
 const WIDTH_KEY = "ce-git.repo-tree-width";
+const OPEN_KEY = "ce-git.repo-tree-open";
 
 function sidebarLimit() {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.floor(window.innerWidth * 0.6)));
@@ -60,6 +62,22 @@ function storeWidth(width: number) {
     localStorage.setItem(WIDTH_KEY, String(width));
   } catch {
     // Ignore quota and private-mode failures; the width still applies for this session.
+  }
+}
+
+function readStoredOpen() {
+  try {
+    return localStorage.getItem(OPEN_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function storeOpen(open: boolean) {
+  try {
+    localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+  } catch {
+    // Ignore quota and private-mode failures; the panel still toggles for this session.
   }
 }
 
@@ -214,6 +232,7 @@ export function RepoTree({
   const [menu, setMenu] = useState<TreeMenu | null>(null);
   const [pending, setPending] = useState<TreeAction | null>(null);
   const [width, setWidth] = useState(readStoredWidth);
+  const [panelOpen, setPanelOpen] = useState(readStoredOpen);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const dragStart = useRef<{ x: number; width: number } | null>(null);
@@ -381,41 +400,78 @@ export function RepoTree({
     onFilter(null);
   }
 
+  function togglePanel() {
+    const next = !panelOpen;
+    if (!next) {
+      setMenu(null);
+    }
+    setPanelOpen(next);
+    storeOpen(next);
+  }
+
   return (
     <aside
       id="repo-tree-panel"
-      style={{ minWidth: '290px', width: width }}
-      className="relative z-10 flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-950"
+      style={panelOpen ? { minWidth: "290px", width } : { minWidth: COLLAPSED_WIDTH, width: COLLAPSED_WIDTH }}
+      className={cn(
+        "relative z-10 flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-950",
+        !dragging && "transition-[width,min-width] duration-150 ease-out",
+      )}
     >
       <form
         id="repo-tree-search"
         autoComplete="off"
-        className="flex items-center gap-1.5 border-b border-zinc-800 px-2 py-1.5"
+        className={cn(
+          "flex items-center gap-1.5 overflow-hidden border-b border-zinc-800 px-2 py-1.5",
+          !panelOpen && "justify-center px-1",
+        )}
         onSubmit={(event) => event.preventDefault()}
       >
-        <Search id="repo-tree-search-icon" className="size-3.5 shrink-0 text-zinc-500" />
-        <input
-          ref={searchInputRef}
-          id="repo-tree-search-input"
-          type="input"
-          value={query}
-          onChange={(event) => handleQueryChange(event.target.value)}
-          placeholder="Search repositories"
-          aria-label="Search repositories"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          className="h-7 min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none placeholder:text-zinc-600"
-        />
-        {query ? (
-          <Button id="repo-tree-search-clear" variant="ghost" size="sm" title="Clear search" aria-label="Clear search" onClick={handleClearSearch}>
-            <X id="repo-tree-search-clear-icon" size={20} className="shrink-0 text-zinc-500" />
-          </Button>
+        {panelOpen ? (
+          <>
+            <Search id="repo-tree-search-icon" className="size-3.5 shrink-0 text-zinc-500" />
+            <input
+              ref={searchInputRef}
+              id="repo-tree-search-input"
+              type="input"
+              value={query}
+              onChange={(event) => handleQueryChange(event.target.value)}
+              placeholder="Search repositories"
+              aria-label="Search repositories"
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className="h-7 min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none placeholder:text-zinc-600"
+            />
+            {query ? (
+              <Button id="repo-tree-search-clear" variant="ghost" size="sm" title="Clear search" aria-label="Clear search" onClick={handleClearSearch}>
+                <X id="repo-tree-search-clear-icon" size={20} className="shrink-0 text-zinc-500" />
+              </Button>
+            ) : null}
+          </>
         ) : null}
+        <Button
+          id="repo-tree-panel-toggle"
+          variant="ghost"
+          size="sm"
+          title={panelOpen ? "Collapse panel" : "Expand panel"}
+          aria-label={panelOpen ? "Collapse panel" : "Expand panel"}
+          aria-expanded={panelOpen}
+          aria-controls="repo-tree-panel"
+          onClick={togglePanel}
+          className="size-7 shrink-0 px-0 text-zinc-400"
+        >
+          {panelOpen ? (
+            <PanelLeftClose id="repo-tree-panel-toggle-icon" className="size-4 shrink-0" />
+          ) : (
+            <PanelLeftOpen id="repo-tree-panel-toggle-icon" className="size-4 shrink-0" />
+          )}
+        </Button>
       </form>
-
-      <div id="repo-tree-filters" className="flex flex-wrap items-center justify-between gap-0.5 border-b border-zinc-800 px-1.5 select-none h-6.75">
+      {panelOpen ? (
+      <>
+      <div id="repo-tree-filters" className="flex flex-wrap items-center justify-between gap-0.5 overflow-hidden border-b border-zinc-800 px-1.5 select-none h-6.75">
         <div className="flex flex-wrap items-center justify-center gap-0.5 select-none">
           <RepoTreeFilterStat
             id="repo-filter-dirty"
@@ -595,6 +651,8 @@ export function RepoTree({
           )}
         />
       </div>
+      </>
+      ) : null}
       {menu ? (
         <TreeContextMenu
           node={menu.node}

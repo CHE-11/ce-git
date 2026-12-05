@@ -72,8 +72,11 @@ impl GithubSession {
         path: &str,
         action: &str,
     ) -> Result<T, String> {
-        let body = self.request(reqwest::Method::GET, path, None, action).await?;
-        serde_json::from_str(&body).map_err(|_| format!("{action}: GitHub returned an unexpected reply."))
+        let body = self
+            .request(reqwest::Method::GET, path, None, action)
+            .await?;
+        serde_json::from_str(&body)
+            .map_err(|_| format!("{action}: GitHub returned an unexpected reply."))
     }
 
     /// Reads a paginated list. `path` must already contain a query string.
@@ -468,7 +471,9 @@ pub(crate) async fn publish_gist(
     if let Err(error) = pushed {
         let deleted = delete_github_gist(&token, &created.id).await;
         let path_buf = path.to_path_buf();
-        let _ = spawn_blocking(move || super::command::git(&path_buf, &["remote", "remove", "origin"])).await;
+        let _ =
+            spawn_blocking(move || super::command::git(&path_buf, &["remote", "remove", "origin"]))
+                .await;
         return Outcome::Failed(match deleted {
             Ok(()) => error,
             Err(delete_error) => {
@@ -735,10 +740,7 @@ pub(crate) fn clone_url_for_account(url: &str, account: &str) -> String {
         if rest.is_empty() || rest.contains(['@', '?', '#', ' ', '\\', '/']) {
             return url.to_string();
         }
-        return format!(
-            "https://{}@gist.github.com/{rest}",
-            encode_account(account)
-        );
+        return format!("https://{}@gist.github.com/{rest}", encode_account(account));
     }
     url.to_string()
 }
@@ -991,9 +993,7 @@ fn missing_gist_scope(status: u16, body: &str) -> bool {
         return false;
     }
     let lower = body.to_ascii_lowercase();
-    lower.contains("scope")
-        || lower.contains("resource not accessible")
-        || lower.contains("gist")
+    lower.contains("scope") || lower.contains("resource not accessible") || lower.contains("gist")
 }
 
 fn api_error(status: u16, body: &str) -> String {
@@ -1079,10 +1079,7 @@ mod tests {
             "https://github.com/octocat/hello.git"
         );
         assert_eq!(
-            clone_url_for_account(
-                "https://gist.github.com/aaaaaaaaaaaaaaaaaaaa.git",
-                "alice"
-            ),
+            clone_url_for_account("https://gist.github.com/aaaaaaaaaaaaaaaaaaaa.git", "alice"),
             "https://alice@gist.github.com/aaaaaaaaaaaaaaaaaaaa.git"
         );
         assert_eq!(

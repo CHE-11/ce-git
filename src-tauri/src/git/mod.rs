@@ -15,7 +15,9 @@ mod status;
 mod sync;
 mod undo;
 
-pub use branch::{BranchDeletion, RepoBranch, checkout_branch, create_branch, delete_branch, list_branches};
+pub use branch::{
+    BranchDeletion, RepoBranch, checkout_branch, create_branch, delete_branch, list_branches,
+};
 pub use changes::{contained_path, discard_change, discard_changes, ignore_change, restore_commit};
 pub use command::git_available;
 
@@ -82,6 +84,11 @@ pub(crate) use github::{
     clone_url_for_account, fetch_github_gists, fetch_github_repos, forget_cached_auth,
     prepare_github_repos, publish_gist,
 };
+pub use graph::{RepoGraph, repo_graph};
+pub use history::{
+    GoBackPreview, LastCommit, amend_commit, branch_from_commit, cherry_pick, go_back_preview,
+    go_to_commit, last_commit, match_remote, uncommit_last,
+};
 pub use pull_request::{
     CreatePullRequestRequest, CreatedPullRequest, MergePullRequestRequest, PullRequestCounts,
     PullRequestDetail, PullRequestList, UpdatePullRequestRequest, checkout_pull_request,
@@ -89,27 +96,22 @@ pub use pull_request::{
     merge_pull_request, pull_request_counts, pull_request_detail, review_pull_request,
     set_pull_request_draft, update_pull_request,
 };
-pub use graph::{RepoGraph, repo_graph};
 pub use search::{RepoSearchResult, search_repos};
 pub use settings::{
     GitSettings, git_cancel_sign_in, git_sign_in, git_sign_out, read_git_settings,
     save_git_settings,
-};
-pub use history::{
-    GoBackPreview, LastCommit, amend_commit, branch_from_commit, cherry_pick,
-    go_back_preview, go_to_commit, last_commit, match_remote, uncommit_last,
 };
 pub use stash::{
     BulkStashResult, StashEntry, StashFile, StashFileView, StashPatch, apply_stash,
     drop_all_stashes, drop_stash, keep_stash_file, list_stashes, restore_all_stashes, show_stash,
     stash_file_sides, stash_files, stash_paths,
 };
-pub use undo::{UndoSummary, last_undo, undo_last_action};
 pub use status::{RepoStatus, refresh_status, status_of};
 pub use sync::{
     GistPublishOptions, Outcome, PublishOptions, abort_merge, conflict_files, continue_merge,
     publish_repo, pull_default, push_repo,
 };
+pub use undo::{UndoSummary, last_undo, undo_last_action};
 
 #[cfg(test)]
 mod tests {
@@ -299,7 +301,10 @@ mod tests {
         assert!(on_feature.error.is_none(), "{:?}", on_feature.error);
         assert_eq!(on_feature.branch, "feature");
         assert_eq!(on_feature.ahead, 0);
-        assert_eq!(on_feature.behind, 1, "local main is still missing the remote commit");
+        assert_eq!(
+            on_feature.behind, 1,
+            "local main is still missing the remote commit"
+        );
 
         let _ = fs::remove_dir_all(tmp);
     }

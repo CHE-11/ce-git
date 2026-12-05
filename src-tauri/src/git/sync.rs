@@ -32,7 +32,10 @@ fn default_secret() -> bool {
     true
 }
 
-pub(crate) fn prepare_gist_publish(path: &Path, options: &GistPublishOptions) -> Result<String, String> {
+pub(crate) fn prepare_gist_publish(
+    path: &Path,
+    options: &GistPublishOptions,
+) -> Result<String, String> {
     require_repo(path)?;
     if origin_url(path).is_some() {
         return Err("This repository already has an origin remote".into());

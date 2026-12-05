@@ -203,7 +203,9 @@ fn is_merged(repo: &Path, refname: &str, upstream: Option<&Upstream>) -> bool {
         return true;
     }
     upstream.is_some_and(|upstream| {
-        !upstream.tracking.is_empty() && ref_exists(repo, &upstream.tracking) && into(&upstream.tracking)
+        !upstream.tracking.is_empty()
+            && ref_exists(repo, &upstream.tracking)
+            && into(&upstream.tracking)
     })
 }
 
@@ -284,8 +286,9 @@ fn hide_remotes_with_local_branch(branches: &mut Vec<RepoBranch>) {
         .collect();
     branches.retain(|branch| match branch.kind {
         BranchKind::Local => true,
-        BranchKind::Remote => remote_short_name(&branch.name)
-            .is_some_and(|short| !locals.contains(short)),
+        BranchKind::Remote => {
+            remote_short_name(&branch.name).is_some_and(|short| !locals.contains(short))
+        }
     });
 }
 
@@ -355,7 +358,11 @@ fn point_unborn_branch(repo: &Path, name: &str) -> Result<(), String> {
     if current.name == name {
         return Err("You are already on that branch.".into());
     }
-    git(repo, &["symbolic-ref", "HEAD", &format!("refs/heads/{name}")]).map(|_| ())
+    git(
+        repo,
+        &["symbolic-ref", "HEAD", &format!("refs/heads/{name}")],
+    )
+    .map(|_| ())
 }
 
 fn current_name_is(repo: &Path, name: &str) -> Result<bool, String> {
@@ -430,8 +437,9 @@ fn plausible_branch_name(name: &str) -> bool {
     {
         return false;
     }
-    name.chars()
-        .all(|ch| !ch.is_control() && !ch.is_whitespace() && !matches!(ch, '~' | '^' | ':' | '?' | '*' | '['))
+    name.chars().all(|ch| {
+        !ch.is_control() && !ch.is_whitespace() && !matches!(ch, '~' | '^' | ':' | '?' | '*' | '[')
+    })
 }
 
 pub(super) fn friendly_git_error(error: String) -> String {
@@ -460,7 +468,9 @@ mod tests {
 
     use super::super::command::git;
     use super::super::status::current_branch;
-    use super::{BranchKind, checkout_branch, create_branch, delete_branch, list_branches, ref_exists};
+    use super::{
+        BranchKind, checkout_branch, create_branch, delete_branch, list_branches, ref_exists,
+    };
 
     fn scratch(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -548,7 +558,11 @@ mod tests {
         assert!(created_row.current);
         assert_eq!(created_row.kind, BranchKind::Local);
         assert!(created_row.upstream.is_none());
-        assert!(listed.iter().any(|branch| branch.name == "main" && !branch.current));
+        assert!(
+            listed
+                .iter()
+                .any(|branch| branch.name == "main" && !branch.current)
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -568,8 +582,15 @@ mod tests {
         fs::write(repo.join("notes.txt"), "note\n").unwrap();
 
         let before = list_branches(&repo).unwrap();
-        assert_eq!(before.first().map(|branch| branch.name.as_str()), Some("main"));
-        assert!(before.iter().any(|branch| branch.name == "feature" && !branch.current));
+        assert_eq!(
+            before.first().map(|branch| branch.name.as_str()),
+            Some("main")
+        );
+        assert!(
+            before
+                .iter()
+                .any(|branch| branch.name == "feature" && !branch.current)
+        );
 
         checkout_branch(&repo, "feature").unwrap();
 
@@ -578,8 +599,14 @@ mod tests {
             fs::read_to_string(repo.join("README.md")).unwrap(),
             "one\nedited\n"
         );
-        assert_eq!(fs::read_to_string(repo.join("notes.txt")).unwrap(), "note\n");
-        assert_eq!(fs::read_to_string(repo.join("FEATURE.md")).unwrap(), "feature\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("notes.txt")).unwrap(),
+            "note\n"
+        );
+        assert_eq!(
+            fs::read_to_string(repo.join("FEATURE.md")).unwrap(),
+            "feature\n"
+        );
         let porcelain = git(&repo, &["status", "--porcelain=v1"]).unwrap();
         assert!(
             porcelain
@@ -605,11 +632,17 @@ mod tests {
         let error = checkout_branch(&repo, "feature").unwrap_err();
         assert!(error.contains("Commit or stash"), "{error}");
         assert_eq!(current_branch(&repo).unwrap().name, "main");
-        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "dirty\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).unwrap(),
+            "dirty\n"
+        );
 
         checkout_branch(&repo, "main").unwrap();
         assert_eq!(current_branch(&repo).unwrap().name, "main");
-        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "dirty\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).unwrap(),
+            "dirty\n"
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -622,7 +655,16 @@ mod tests {
         commit_file(&repo, "README.md", "one\n", "initial");
         fs::write(repo.join("README.md"), "dirty\n").unwrap();
 
-        for name in ["", "  ", "-bad", "bad name", "HEAD", "has..dots", "feature.lock", "--orphan"] {
+        for name in [
+            "",
+            "  ",
+            "-bad",
+            "bad name",
+            "HEAD",
+            "has..dots",
+            "feature.lock",
+            "--orphan",
+        ] {
             assert!(create_branch(&repo, name).is_err(), "{name}");
         }
         let exists = create_branch(&repo, "main").unwrap_err();
@@ -631,7 +673,10 @@ mod tests {
         let missing = checkout_branch(&repo, "missing").unwrap_err();
         assert!(missing.contains("not found"), "{missing}");
         assert_eq!(current_branch(&repo).unwrap().name, "main");
-        assert_eq!(fs::read_to_string(repo.join("README.md")).unwrap(), "dirty\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).unwrap(),
+            "dirty\n"
+        );
 
         let _ = fs::remove_dir_all(root);
     }
@@ -647,9 +692,16 @@ mod tests {
 
         assert_eq!(current_branch(&repo).unwrap().name, "feature");
         assert!(!current_branch(&repo).unwrap().detached);
-        assert_eq!(fs::read_to_string(repo.join("notes.txt")).unwrap(), "note\n");
+        assert_eq!(
+            fs::read_to_string(repo.join("notes.txt")).unwrap(),
+            "note\n"
+        );
         let listed = list_branches(&repo).unwrap();
-        assert!(listed.iter().any(|branch| branch.name == "feature" && branch.current));
+        assert!(
+            listed
+                .iter()
+                .any(|branch| branch.name == "feature" && branch.current)
+        );
         assert!(!listed.iter().any(|branch| branch.name == "main"));
 
         let same = create_branch(&repo, "feature").unwrap_err();
@@ -679,8 +731,15 @@ mod tests {
         assert!(listed.iter().any(|branch| {
             branch.name == "origin/feature" && branch.kind == BranchKind::Remote
         }));
-        assert!(!listed.iter().any(|branch| branch.name == "origin/main" || branch.name == "origin/HEAD"));
-        let main_at = listed.iter().position(|branch| branch.name == "main").unwrap();
+        assert!(
+            !listed
+                .iter()
+                .any(|branch| branch.name == "origin/main" || branch.name == "origin/HEAD")
+        );
+        let main_at = listed
+            .iter()
+            .position(|branch| branch.name == "main")
+            .unwrap();
         let remote_at = listed
             .iter()
             .position(|branch| branch.name == "origin/feature")
@@ -690,13 +749,19 @@ mod tests {
         checkout_branch(&clone, "origin/feature").unwrap();
 
         assert_eq!(current_branch(&clone).unwrap().name, "feature");
-        assert_eq!(fs::read_to_string(clone.join("notes.txt")).unwrap(), "note\n");
+        assert_eq!(
+            fs::read_to_string(clone.join("notes.txt")).unwrap(),
+            "note\n"
+        );
         let feature_text = fs::read_to_string(clone.join("FEATURE.md"))
             .unwrap()
             .replace("\r\n", "\n");
         assert_eq!(feature_text, "feature\n");
         let after = list_branches(&clone).unwrap();
-        let feature = after.iter().find(|branch| branch.name == "feature").unwrap();
+        let feature = after
+            .iter()
+            .find(|branch| branch.name == "feature")
+            .unwrap();
         assert!(feature.current);
         assert_eq!(feature.kind, BranchKind::Local);
         assert_eq!(feature.upstream.as_deref(), Some("origin/feature"));

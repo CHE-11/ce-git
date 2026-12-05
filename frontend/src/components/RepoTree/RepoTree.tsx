@@ -108,6 +108,7 @@ type RepoTreeProps = {
   onOpen: (path: string) => void;
   onViewRepo: (path: string) => void;
   onOpenBranch: (path: string) => void;
+  onOpenPullRequests: (path: string) => void;
   busy: boolean;
   removedRepos: string[];
   onOpenInEditor: (path: string, editor: EditorId) => void;
@@ -229,6 +230,7 @@ export function RepoTree({
   onOpen,
   onViewRepo,
   onOpenBranch,
+  onOpenPullRequests,
   busy,
   removedRepos,
   onOpenInEditor,
@@ -604,6 +606,7 @@ export function RepoTree({
                   onOpen={onOpen}
                   onViewRepo={onViewRepo}
                   onOpenBranch={onOpenBranch}
+                  onOpenPullRequests={onOpenPullRequests}
                   actionsDisabled={busy}
                   allowRootCollapse={rootsCollapsible}
                   onContextMenu={(next, x, y) => setMenu({ node: next, x, y })}

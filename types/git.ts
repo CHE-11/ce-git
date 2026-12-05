@@ -24,6 +24,8 @@ export interface RepoStatus {
   path: string;
   name: string;
   branch: string;
+  /** Local branches, including the current branch. */
+  branchCount: number;
   detached: boolean;
   upstream: string | null;
   /** True when origin is GitHub or a GitHub gist, false for another host, null when origin is missing. */

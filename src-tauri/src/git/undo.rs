@@ -79,7 +79,11 @@ impl UndoRecord {
     /// Remember the current branch and commit so undo can move back to them.
     pub fn with_head(mut self, repo: &Path, reset: HeadReset) -> Result<Self, String> {
         let current = current_branch(repo)?;
-        self.branch = if current.detached { None } else { Some(current.name) };
+        self.branch = if current.detached {
+            None
+        } else {
+            Some(current.name)
+        };
         self.head_before = Some(head_hash(repo)?);
         self.head_reset = reset;
         Ok(self)
@@ -144,7 +148,11 @@ pub fn undo_last_action(repo: &Path) -> Result<String, String> {
             return Err("This undo step is missing the commit to go back to.".into());
         };
         let current = current_branch(repo)?;
-        let here = if current.detached { None } else { Some(current.name.clone()) };
+        let here = if current.detached {
+            None
+        } else {
+            Some(current.name.clone())
+        };
         if here != record.branch {
             let name = record.branch.as_deref().unwrap_or("the detached commit");
             return Err(format!("Switch back to {name} to undo this."));
@@ -212,7 +220,10 @@ pub fn snapshot_worktree(repo: &Path) -> Result<Option<String>, String> {
 /// Returns the new stash commit, or `None` when there was nothing to stash.
 pub fn push_stash(repo: &Path, message: &str) -> Result<Option<String>, String> {
     let before = top_stash(repo);
-    git(repo, &["stash", "push", "--include-untracked", "-m", message])?;
+    git(
+        repo,
+        &["stash", "push", "--include-untracked", "-m", message],
+    )?;
     let after = top_stash(repo);
     if after.is_some() && after != before {
         Ok(after)
@@ -228,7 +239,14 @@ pub fn snapshot_files(repo: &Path, paths: &[String]) -> Result<Vec<FileSnapshot>
         let full = super::changes::contained_path(repo, path)?;
         let blob = if full.is_file() {
             let full_text = full.to_string_lossy().into_owned();
-            Some(git(repo, &["hash-object", "-w", "--no-filters", "--", &full_text])?.trim().to_string())
+            Some(
+                git(
+                    repo,
+                    &["hash-object", "-w", "--no-filters", "--", &full_text],
+                )?
+                .trim()
+                .to_string(),
+            )
         } else {
             None
         };
@@ -255,7 +273,8 @@ fn restore_file(repo: &Path, file: &FileSnapshot) -> Result<(), String> {
                 fs::create_dir_all(parent)
                     .map_err(|error| format!("Could not restore {}: {error}", file.path))?;
             }
-            fs::write(&full, bytes).map_err(|error| format!("Could not restore {}: {error}", file.path))
+            fs::write(&full, bytes)
+                .map_err(|error| format!("Could not restore {}: {error}", file.path))
         }
         None => {
             if full.is_file() {
@@ -305,7 +324,11 @@ fn clear_pins(repo: &Path) {
     let Ok(output) = git(repo, &["for-each-ref", "--format=%(refname)", PIN_PREFIX]) else {
         return;
     };
-    for name in output.lines().map(str::trim).filter(|name| !name.is_empty()) {
+    for name in output
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
         let _ = git(repo, &["update-ref", "-d", name]);
     }
 }

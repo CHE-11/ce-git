@@ -571,7 +571,11 @@ pub fn file_diff(repo: &Path, file: &FileChange) -> Result<FilePatch, String> {
         untracked_preview(repo, &file.path)
     } else {
         let mut specs = vec![literal_pathspec(&file.path)];
-        if let Some(previous) = file.previous_path.as_deref().filter(|path| !path.is_empty()) {
+        if let Some(previous) = file
+            .previous_path
+            .as_deref()
+            .filter(|path| !path.is_empty())
+        {
             specs.push(literal_pathspec(previous));
         }
         tracked_file_diff(repo, &specs)?

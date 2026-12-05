@@ -49,7 +49,9 @@ fn state() -> &'static Mutex<TerminalState> {
 }
 
 fn lock() -> std::sync::MutexGuard<'static, TerminalState> {
-    state().lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn normalize_directory(path: &Path) -> Result<PathBuf, String> {

@@ -66,7 +66,11 @@ pub fn discard_changes(repo: &Path, relatives: &[String]) -> Result<(), String> 
     outcome
 }
 
-fn discard_paths(repo: &Path, current: &RelativePath, previous: Option<String>) -> Result<(), String> {
+fn discard_paths(
+    repo: &Path,
+    current: &RelativePath,
+    previous: Option<String>,
+) -> Result<(), String> {
     let full = join_inside(repo, current)?;
     if let Some(previous) = previous {
         let old = safe_relative(&previous)?;

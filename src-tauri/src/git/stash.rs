@@ -175,7 +175,9 @@ pub fn drop_all_stashes(repo: &Path) -> Result<BulkStashResult, String> {
             skipped += 1;
             continue;
         }
-        let hash = git(repo, &["rev-parse", "--verify", &entry.id])?.trim().to_string();
+        let hash = git(repo, &["rev-parse", "--verify", &entry.id])?
+            .trim()
+            .to_string();
         dropped.push((entry.clone(), hash));
     }
     let mut result = BulkStashResult {
@@ -754,13 +756,21 @@ mod tests {
         assert_eq!(list_stashes(&root).unwrap().len(), 2);
         run_git(&root, &["checkout", "--", "a.txt"]);
 
-        let before: Vec<String> = list_stashes(&root).unwrap().into_iter().map(|entry| entry.message).collect();
+        let before: Vec<String> = list_stashes(&root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.message)
+            .collect();
         let dropped = drop_all_stashes(&root).unwrap();
         assert_eq!(dropped.done, 2);
         assert!(list_stashes(&root).unwrap().is_empty());
 
         undo_last_action(&root).unwrap();
-        let after: Vec<String> = list_stashes(&root).unwrap().into_iter().map(|entry| entry.message).collect();
+        let after: Vec<String> = list_stashes(&root)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.message)
+            .collect();
         assert_eq!(after, before);
         apply_stash(&root, "stash@{0}", true).unwrap();
         assert_eq!(read(&root.join("b.txt")), "b2\n");

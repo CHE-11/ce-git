@@ -521,6 +521,10 @@ export function HomePage() {
             workspace.selectRepo(path, "replace");
           }}
           onOpenBranch={openBranches}
+          onOpenPullRequests={(path) => {
+            workspace.selectRepo(path, "replace");
+            openPullRequests(workspace.prCounts[path]?.currentBranchPr ?? null);
+          }}
           onViewRepo={(path) => {
             workspace.selectRepo(path, "replace");
             setExplorerPath(path);

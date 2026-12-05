@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,8 @@ pub struct RepoStatus {
     pub path: String,
     pub name: String,
     pub branch: String,
+    /// Local branches, including an unborn HEAD that has no ref file yet.
+    pub branch_count: u32,
     pub detached: bool,
     pub upstream: Option<String>,
     /// True when origin is GitHub or a GitHub gist, false for another host, none when origin is missing.
@@ -43,6 +46,7 @@ pub fn status_of(path: &Path) -> RepoStatus {
             path: path_string,
             name,
             branch: "unknown".into(),
+            branch_count: 0,
             detached: false,
             upstream: None,
             github: None,
@@ -98,6 +102,7 @@ fn read_status(path: &Path) -> Result<RepoStatus, String> {
         path: path.to_string_lossy().into_owned(),
         name: dir_name(path),
         branch: scan.branch.clone(),
+        branch_count: local_branch_count(path, &scan),
         detached: scan.detached,
         upstream: scan.upstream.clone(),
         github,
@@ -404,6 +409,104 @@ fn first_existing_branch_on_disk(git_dir: &Path, candidates: &[&str]) -> Option<
     None
 }
 
+/// Local branch names under `refs/heads`, including packed refs and an unborn HEAD.
+fn local_branch_count(path: &Path, scan: &ScanStatus) -> u32 {
+    let Some(git_dir) = common_git_dir(path) else {
+        return u32::from(named_branch(scan));
+    };
+    let mut names = local_branch_names(&git_dir);
+    if names.is_empty() && named_branch(scan) {
+        names.insert(scan.branch.clone());
+    }
+    names.len() as u32
+}
+
+fn named_branch(scan: &ScanStatus) -> bool {
+    !scan.detached
+        && !scan.branch.is_empty()
+        && scan.branch != "unknown"
+        && scan.branch != "detached"
+}
+
+/// The git directory that holds `refs/heads`. Follows a `.git` file and a worktree `commondir`.
+fn common_git_dir(repo: &Path) -> Option<PathBuf> {
+    let dot_git = repo.join(".git");
+    let git_dir = if dot_git.is_dir() {
+        dot_git
+    } else if dot_git.is_file() {
+        let text = fs::read_to_string(&dot_git).ok()?;
+        let raw = text.trim().strip_prefix("gitdir:")?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let linked = PathBuf::from(raw);
+        if linked.is_absolute() {
+            linked
+        } else {
+            repo.join(linked)
+        }
+    } else {
+        return None;
+    };
+    let common_file = git_dir.join("commondir");
+    if !common_file.is_file() {
+        return Some(git_dir);
+    }
+    let raw = fs::read_to_string(&common_file).ok()?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Some(git_dir);
+    }
+    let common = PathBuf::from(raw);
+    if common.is_absolute() {
+        Some(common)
+    } else {
+        Some(git_dir.join(common))
+    }
+}
+
+fn local_branch_names(git_dir: &Path) -> HashSet<String> {
+    let mut names = HashSet::new();
+    collect_loose_heads(&git_dir.join("refs/heads"), "", &mut names);
+    for name in packed_ref_names(git_dir) {
+        let Some(short) = name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        if short.is_empty() || short.ends_with('/') || short.ends_with(".lock") {
+            continue;
+        }
+        names.insert(short.to_string());
+    }
+    names
+}
+
+fn collect_loose_heads(dir: &Path, prefix: &str, names: &mut HashSet<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        let Ok(file_name) = entry.file_name().into_string() else {
+            continue;
+        };
+        if file_name.is_empty() || file_name.ends_with(".lock") {
+            continue;
+        }
+        let branch = if prefix.is_empty() {
+            file_name
+        } else {
+            format!("{prefix}/{file_name}")
+        };
+        if file_type.is_dir() {
+            collect_loose_heads(&entry.path(), &branch, names);
+        } else {
+            names.insert(branch);
+        }
+    }
+}
+
 fn packed_ref_names(git_dir: &Path) -> Vec<String> {
     let Ok(text) = fs::read_to_string(git_dir.join("packed-refs")) else {
         return Vec::new();
@@ -518,7 +621,9 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{local_default_branch, parse_origin_url, parse_scan_status};
+    use super::{
+        ScanStatus, local_branch_count, local_default_branch, parse_origin_url, parse_scan_status,
+    };
 
     #[test]
     fn porcelain_v2_counts_branch_staged_and_untracked_directory() {
@@ -609,5 +714,76 @@ mod tests {
         assert_eq!(local_default_branch(&repo).as_deref(), Some("master"));
 
         let _ = fs::remove_dir_all(repo);
+    }
+
+    fn scan_on(branch: &str, detached: bool) -> ScanStatus {
+        ScanStatus {
+            branch: branch.into(),
+            detached,
+            has_commits: true,
+            upstream: None,
+            ahead: 0,
+            behind: 0,
+            staged: 0,
+            unstaged: 0,
+            untracked: 0,
+        }
+    }
+
+    #[test]
+    fn local_branch_count_includes_nested_loose_and_packed_refs() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = std::env::temp_dir().join(format!("ce-git-branch-count-{nanos}"));
+        let git_dir = repo.join(".git");
+        fs::create_dir_all(git_dir.join("refs/heads/feature")).unwrap();
+        fs::write(git_dir.join("refs/heads/main"), "abc\n").unwrap();
+        fs::write(git_dir.join("refs/heads/feature/one"), "def\n").unwrap();
+        fs::write(git_dir.join("refs/heads/main.lock"), "lock\n").unwrap();
+        fs::write(
+            git_dir.join("packed-refs"),
+            "\
+# pack-refs with: peeled fully-peeled sorted
+0123456789abcdef0123456789abcdef01234567 refs/heads/main
+0123456789abcdef0123456789abcdef01234567 refs/heads/old
+abcdefabcdefabcdefabcdefabcdefabcdefabcd refs/remotes/origin/main
+^abcdefabcdefabcdefabcdefabcdefabcdefabcd
+",
+        )
+        .unwrap();
+
+        assert_eq!(local_branch_count(&repo, &scan_on("main", false)), 3);
+
+        let _ = fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn local_branch_count_follows_worktree_commondir_and_unborn_head() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ce-git-branch-count-worktree-{nanos}"));
+        let common = root.join("common");
+        let worktree_git = root.join("worktree-git");
+        let worktree = root.join("worktree");
+        fs::create_dir_all(common.join("refs/heads")).unwrap();
+        fs::create_dir_all(&worktree_git).unwrap();
+        fs::create_dir_all(&worktree).unwrap();
+        fs::write(common.join("refs/heads/main"), "abc\n").unwrap();
+        fs::write(common.join("refs/heads/topic"), "def\n").unwrap();
+        fs::write(worktree_git.join("commondir"), "../common\n").unwrap();
+        fs::write(worktree.join(".git"), "gitdir: ../worktree-git\n").unwrap();
+
+        assert_eq!(local_branch_count(&worktree, &scan_on("topic", false)), 2);
+
+        let unborn = root.join("unborn");
+        fs::create_dir_all(unborn.join(".git/refs/heads")).unwrap();
+        assert_eq!(local_branch_count(&unborn, &scan_on("main", false)), 1);
+        assert_eq!(local_branch_count(&unborn, &scan_on("detached", true)), 0);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

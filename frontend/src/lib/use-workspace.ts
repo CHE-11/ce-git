@@ -125,6 +125,7 @@ function statusKey(status: RepoStatus) {
     status.path,
     status.name,
     status.branch,
+    status.branchCount,
     status.detached,
     status.upstream ?? "",
     status.github,

@@ -75,7 +75,11 @@ pub fn go_back_preview(repo: &Path, hash: &str) -> Result<GoBackPreview, String>
     let target = verified_commit(repo, hash)?;
     let head = head_hash(repo)?;
     let current = current_branch(repo)?;
-    let upstream = if current.detached { None } else { upstream_name(repo).ok() };
+    let upstream = if current.detached {
+        None
+    } else {
+        upstream_name(repo).ok()
+    };
     let range = format!("{target}..HEAD");
     let dropped_total = git(repo, &["rev-list", "--count", &range])?
         .trim()
@@ -147,7 +151,11 @@ pub fn go_to_commit(
     } else {
         format!("Moved {branch} back to {short}")
     };
-    let remote = if update_remote { remote_target(repo, &hash)? } else { None };
+    let remote = if update_remote {
+        remote_target(repo, &hash)?
+    } else {
+        None
+    };
     move_branch(
         repo,
         &hash,
@@ -193,13 +201,18 @@ fn remote_target(repo: &Path, target: &str) -> Result<Option<RemoteTarget>, Stri
         return Ok(None);
     }
     let config = |key: &str| {
-        git(repo, &["config", "--get", &format!("branch.{}.{key}", current.name)])
-            .map(|value| value.trim().to_string())
-            .ok()
-            .filter(|value| !value.is_empty())
+        git(
+            repo,
+            &["config", "--get", &format!("branch.{}.{key}", current.name)],
+        )
+        .map(|value| value.trim().to_string())
+        .ok()
+        .filter(|value| !value.is_empty())
     };
     let (Some(name), Some(merge)) = (config("remote"), config("merge")) else {
-        return Err(format!("{upstream} isn't set up for pushing from this branch."));
+        return Err(format!(
+            "{upstream} isn't set up for pushing from this branch."
+        ));
     };
     Ok(Some(RemoteTarget {
         upstream,
@@ -250,13 +263,21 @@ pub fn uncommit_last(repo: &Path) -> Result<String, String> {
     ensure_idle(repo)?;
     let hash = head_hash(repo)?;
     match parent_count(repo, &hash)? {
-        0 => return Err("This is the first commit, so there is nothing before it to go back to.".into()),
+        0 => {
+            return Err(
+                "This is the first commit, so there is nothing before it to go back to.".into(),
+            );
+        }
         1 => {}
-        _ => return Err("The last commit is a merge. Use Go back to this commit on an older commit instead.".into()),
+        _ => return Err(
+            "The last commit is a merge. Use Go back to this commit on an older commit instead."
+                .into(),
+        ),
     }
     ensure_not_pushed(repo, &hash)?;
     let subject = subject(repo, &hash)?;
-    let record = UndoRecord::new("uncommit", format!("Undid commit “{subject}”")).with_head(repo, HeadReset::Mixed)?;
+    let record = UndoRecord::new("uncommit", format!("Undid commit “{subject}”"))
+        .with_head(repo, HeadReset::Mixed)?;
     git(repo, &["reset", "-q", "--mixed", "HEAD~1"])?;
     record_undo(repo, &record)?;
     Ok(record.label)
@@ -272,7 +293,8 @@ pub fn amend_commit(repo: &Path, message: &str) -> Result<String, String> {
     ensure_idle(repo)?;
     let hash = head_hash(repo)?;
     ensure_not_pushed(repo, &hash)?;
-    let record = UndoRecord::new("amend", "Updated the last commit").with_head(repo, HeadReset::Mixed)?;
+    let record =
+        UndoRecord::new("amend", "Updated the last commit").with_head(repo, HeadReset::Mixed)?;
     git(repo, &["add", "-A"])?;
     let result = match message.split_once("\n\n") {
         Some((subject, body)) if !body.trim().is_empty() => git(
@@ -426,7 +448,12 @@ fn is_pushed(repo: &Path, hash: &str) -> Result<bool, String> {
 fn upstream_name(repo: &Path) -> Result<String, String> {
     let name = git(
         repo,
-        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
     )
     .map(|name| name.trim().to_string())
     .unwrap_or_default();
@@ -443,13 +470,23 @@ fn parent_count(repo: &Path, hash: &str) -> Result<usize, String> {
 }
 
 fn subject(repo: &Path, hash: &str) -> Result<String, String> {
-    let subject = git(repo, &["log", "-1", "--format=%s", hash])?.trim().to_string();
-    Ok(if subject.is_empty() { short(hash) } else { subject })
+    let subject = git(repo, &["log", "-1", "--format=%s", hash])?
+        .trim()
+        .to_string();
+    Ok(if subject.is_empty() {
+        short(hash)
+    } else {
+        subject
+    })
 }
 
 fn branch_label(repo: &Path) -> Result<String, String> {
     let current = current_branch(repo)?;
-    Ok(if current.detached { "HEAD".into() } else { current.name })
+    Ok(if current.detached {
+        "HEAD".into()
+    } else {
+        current.name
+    })
 }
 
 fn short(hash: &str) -> String {
@@ -524,7 +561,10 @@ mod tests {
     }
 
     fn head_of(path: &Path) -> String {
-        git(path, &["rev-parse", "HEAD"]).unwrap().trim().to_string()
+        git(path, &["rev-parse", "HEAD"])
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     fn read(path: &Path) -> String {
@@ -532,7 +572,11 @@ mod tests {
     }
 
     fn stash_count(repo: &Path) -> usize {
-        git(repo, &["stash", "list"]).unwrap().lines().filter(|line| !line.trim().is_empty()).count()
+        git(repo, &["stash", "list"])
+            .unwrap()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
     }
 
     fn porcelain(repo: &Path) -> String {
@@ -686,7 +730,11 @@ mod tests {
 
         assert!(last_commit(&repo).unwrap().unwrap().pushed);
         assert!(uncommit_last(&repo).unwrap_err().contains("force push"));
-        assert!(amend_commit(&repo, "new").unwrap_err().contains("force push"));
+        assert!(
+            amend_commit(&repo, "new")
+                .unwrap_err()
+                .contains("force push")
+        );
         assert_eq!(head_of(&repo), second);
 
         let _ = fs::remove_dir_all(tmp);
@@ -701,11 +749,19 @@ mod tests {
         init_repo(&repo);
         let pushed = commit_file(&repo, "a.txt", "one\n", "first");
 
-        assert!(match_remote(&repo, None).unwrap_err().contains("isn't on GitHub"));
+        assert!(
+            match_remote(&repo, None)
+                .unwrap_err()
+                .contains("isn't on GitHub")
+        );
 
         run_git(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
         run_git(&repo, &["push", "-u", "origin", "HEAD"]);
-        assert!(match_remote(&repo, None).unwrap_err().contains("already matches"));
+        assert!(
+            match_remote(&repo, None)
+                .unwrap_err()
+                .contains("already matches")
+        );
 
         let local = commit_file(&repo, "a.txt", "local\n", "local");
         fs::write(repo.join("a.txt"), "dirty\n").unwrap();
@@ -814,7 +870,11 @@ mod tests {
         let name = git(&root, &["symbolic-ref", "--short", "HEAD"]).unwrap();
         assert_eq!(name.trim(), "try-it");
         assert_eq!(head_of(&root), first);
-        assert!(branch_from_commit(&root, "try-it", &first).unwrap_err().contains("already exists"));
+        assert!(
+            branch_from_commit(&root, "try-it", &first)
+                .unwrap_err()
+                .contains("already exists")
+        );
         assert!(branch_from_commit(&root, "bad name", &first).is_err());
 
         let _ = fs::remove_dir_all(root);
@@ -835,7 +895,11 @@ mod tests {
         assert_eq!(read(&root.join("b.txt")), "side\n");
         let picked = head_of(&root);
         assert_ne!(picked, main_head);
-        assert!(cherry_pick(&root, &picked).unwrap_err().contains("already on this branch"));
+        assert!(
+            cherry_pick(&root, &picked)
+                .unwrap_err()
+                .contains("already on this branch")
+        );
 
         let error = cherry_pick(&root, &clash).unwrap_err();
         assert!(error.contains("Nothing changed"), "{error}");

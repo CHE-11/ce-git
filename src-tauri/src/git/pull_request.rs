@@ -222,7 +222,9 @@ struct RepoContext {
     session: GithubSession,
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|error| error.to_string())
@@ -254,7 +256,11 @@ async fn repo_context(path: &str) -> Result<RepoContext, String> {
 /// Owner and repository of a GitHub remote URL, plus the user named in it, if any.
 pub(crate) fn parse_github_remote(url: &str) -> Option<GithubRemote> {
     let url = url.trim();
-    if url.is_empty() || url.chars().any(|character| character.is_control() || character.is_whitespace()) {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
         return None;
     }
     let (authority, path) = match url.find("://") {
@@ -347,15 +353,23 @@ fn count(value: &Value, pointer: &str) -> u64 {
 }
 
 fn is_github_page(url: &str) -> bool {
-    url.starts_with("https://github.com/") && !url.chars().any(|character| character.is_control() || character.is_whitespace())
+    url.starts_with("https://github.com/")
+        && !url
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
 }
 
 fn web_url(value: &Value, pointer: &str) -> Option<String> {
-    optional_text(value, pointer).filter(|url| url.starts_with("https://") && !url.chars().any(char::is_whitespace))
+    optional_text(value, pointer)
+        .filter(|url| url.starts_with("https://") && !url.chars().any(char::is_whitespace))
 }
 
 fn author_name(login: String) -> String {
-    if login.is_empty() { "ghost".into() } else { login }
+    if login.is_empty() {
+        "ghost".into()
+    } else {
+        login
+    }
 }
 
 fn rollup_state(state: &str) -> Option<String> {
@@ -385,7 +399,10 @@ fn summary_from_graphql(node: &Value) -> Option<PullRequestSummary> {
         "REVIEW_REQUIRED" => Some("review_required".to_string()),
         _ => None,
     };
-    let checks = rollup_state(&text(node, "/commits/nodes/0/commit/statusCheckRollup/state"));
+    let checks = rollup_state(&text(
+        node,
+        "/commits/nodes/0/commit/statusCheckRollup/state",
+    ));
     let labels = node
         .pointer("/labels/nodes")
         .and_then(Value::as_array)
@@ -405,12 +422,18 @@ fn summary_from_graphql(node: &Value) -> Option<PullRequestSummary> {
         title: text(node, "/title"),
         url,
         state: state.into(),
-        draft: node.get("isDraft").and_then(Value::as_bool).unwrap_or(false),
+        draft: node
+            .get("isDraft")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         author: author_name(text(node, "/author/login")),
         head: text(node, "/headRefName"),
         base: text(node, "/baseRefName"),
         head_repo: text(node, "/headRepository/nameWithOwner"),
-        cross_repo: node.get("isCrossRepository").and_then(Value::as_bool).unwrap_or(false),
+        cross_repo: node
+            .get("isCrossRepository")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         created_at: text(node, "/createdAt"),
         updated_at: text(node, "/updatedAt"),
         additions: count(node, "/additions"),
@@ -526,7 +549,12 @@ pub async fn list_pull_requests(
             );
             let data = context
                 .session
-                .graphql(&graph, json!({ "q": query, "first": LIST_LIMIT }), action, false)
+                .graphql(
+                    &graph,
+                    json!({ "q": query, "first": LIST_LIMIT }),
+                    action,
+                    false,
+                )
                 .await?;
             (
                 summaries(data.pointer("/search/nodes")),
@@ -633,7 +661,10 @@ fn review_decision(reviews: &[Value]) -> Option<String> {
     let mut latest: HashMap<String, String> = HashMap::new();
     for review in reviews {
         let state = text(review, "/state");
-        if matches!(state.as_str(), "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED") {
+        if matches!(
+            state.as_str(),
+            "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
+        ) {
             latest.insert(text(review, "/user/login").to_ascii_lowercase(), state);
         }
     }
@@ -693,8 +724,16 @@ fn file_from_rest(file: &Value) -> Option<PullRequestFile> {
     let patch = if body.is_empty() {
         String::new()
     } else {
-        let old = if status == "added" { "/dev/null".to_string() } else { format!("a/{from}") };
-        let new = if status == "removed" { "/dev/null".to_string() } else { format!("b/{path}") };
+        let old = if status == "added" {
+            "/dev/null".to_string()
+        } else {
+            format!("a/{from}")
+        };
+        let new = if status == "removed" {
+            "/dev/null".to_string()
+        } else {
+            format!("b/{path}")
+        };
         format!("diff --git a/{from} b/{path}\n--- {old}\n+++ {new}\n{body}\n")
     };
     Some(PullRequestFile {
@@ -734,8 +773,14 @@ pub async fn pull_request_detail(path: String, number: u64) -> Result<PullReques
         .get_json(&remote.api(&format!("/pulls/{number}")), action)
         .await?;
     let head_sha = text(&pull, "/head/sha");
-    if !head_sha.chars().all(|character| character.is_ascii_hexdigit()) || head_sha.len() < 7 {
-        return Err(format!("{action}: GitHub returned an unexpected head commit."));
+    if !head_sha
+        .chars()
+        .all(|character| character.is_ascii_hexdigit())
+        || head_sha.len() < 7
+    {
+        return Err(format!(
+            "{action}: GitHub returned an unexpected head commit."
+        ));
     }
     let mut summary = summary_from_rest(&pull, &remote.full_name())
         .ok_or_else(|| format!("{action}: GitHub returned an unexpected reply."))?;
@@ -810,9 +855,18 @@ pub async fn pull_request_detail(path: String, number: u64) -> Result<PullReques
         account,
         viewer_is_author,
         same_repo,
-        allow_merge: pull.pointer("/base/repo/allow_merge_commit").and_then(Value::as_bool).unwrap_or(true),
-        allow_squash: pull.pointer("/base/repo/allow_squash_merge").and_then(Value::as_bool).unwrap_or(true),
-        allow_rebase: pull.pointer("/base/repo/allow_rebase_merge").and_then(Value::as_bool).unwrap_or(true),
+        allow_merge: pull
+            .pointer("/base/repo/allow_merge_commit")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        allow_squash: pull
+            .pointer("/base/repo/allow_squash_merge")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        allow_rebase: pull
+            .pointer("/base/repo/allow_rebase_merge")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         checked_out,
         pull: summary,
     })
@@ -833,12 +887,22 @@ fn push_for_pull_request(path: &Path, base: &str) -> Result<(PushTarget, Option<
         return Err("Commit something before opening a pull request.".into());
     }
     if current.name == base {
-        return Err(format!("{base} is the base branch. Switch to the branch with your changes."));
+        return Err(format!(
+            "{base} is the base branch. Switch to the branch with your changes."
+        ));
     }
-    let upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let upstream = git(
+        path,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .ok()
+    .map(|value| value.trim().to_string())
+    .filter(|value| !value.is_empty());
     let (ahead, _) = ahead_behind(path);
     let mut note = None;
     if upstream.is_none() || ahead > 0 {
@@ -850,9 +914,17 @@ fn push_for_pull_request(path: &Path, base: &str) -> Result<(PushTarget, Option<
             }
         }
     }
-    let upstream = git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-        .ok()
-        .map(|value| value.trim().to_string());
+    let upstream = git(
+        path,
+        &[
+            "rev-parse",
+            "--abbrev-ref",
+            "--symbolic-full-name",
+            "@{upstream}",
+        ],
+    )
+    .ok()
+    .map(|value| value.trim().to_string());
     let head = upstream
         .as_deref()
         .and_then(|upstream| upstream.strip_prefix("origin/"))
@@ -882,7 +954,10 @@ pub async fn create_pull_request(
     let push_base = base.clone();
     let (target, note) = blocking(move || push_for_pull_request(&repo_path, &push_base)).await??;
     if target.head == base {
-        return Err(format!("{} tracks {base}. Push it to its own branch first.", target.branch));
+        return Err(format!(
+            "{} tracks {base}. Push it to its own branch first.",
+            target.branch
+        ));
     }
     let body = json!({
         "title": title,
@@ -927,7 +1002,13 @@ fn is_ancestor(path: &Path, commit: &str, of: &str) -> bool {
 }
 
 /// After a merge on GitHub: leave the merged branch, bring the base up to date, and tidy up.
-fn update_after_merge(path: &Path, head: &str, base: &str, head_sha: &str, delete_local: bool) -> Vec<String> {
+fn update_after_merge(
+    path: &Path,
+    head: &str,
+    base: &str,
+    head_sha: &str,
+    delete_local: bool,
+) -> Vec<String> {
     let mut notes = Vec::new();
     let on_head = current_branch(path)
         .map(|current| !current.detached && current.name == head)
@@ -947,7 +1028,9 @@ fn update_after_merge(path: &Path, head: &str, base: &str, head_sha: &str, delet
         .map(|current| !current.detached && current.name == base)
         .unwrap_or(false);
     if on_base {
-        let is_default = resolve_default_branch(path).map(|branch| branch == base).unwrap_or(false);
+        let is_default = resolve_default_branch(path)
+            .map(|branch| branch == base)
+            .unwrap_or(false);
         if is_default {
             match pull_default(path) {
                 Outcome::Ok(message) => notes.push(message),
@@ -973,20 +1056,29 @@ fn update_after_merge(path: &Path, head: &str, base: &str, head_sha: &str, delet
                 notes.push(format!("Deleted local branch {head}"));
             }
         } else if !still_on_head {
-            notes.push(format!("Kept local branch {head} because it has commits GitHub does not"));
+            notes.push(format!(
+                "Kept local branch {head} because it has commits GitHub does not"
+            ));
         }
     }
     let _ = git(path, &["fetch", "--quiet", "--prune", "origin"]);
     notes
 }
 
-pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) -> Result<String, String> {
+pub async fn merge_pull_request(
+    path: String,
+    request: MergePullRequestRequest,
+) -> Result<String, String> {
     let method = match request.method.as_str() {
         "merge" | "squash" | "rebase" => request.method.clone(),
         _ => return Err("Choose merge, squash, or rebase.".into()),
     };
     let head_sha = request.head_sha.trim().to_string();
-    if head_sha.len() < 7 || !head_sha.chars().all(|character| character.is_ascii_hexdigit()) {
+    if head_sha.len() < 7
+        || !head_sha
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    {
         return Err("Reload the pull request before merging.".into());
     }
     let context = repo_context(&path).await?;
@@ -994,7 +1086,10 @@ pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) 
     let number = request.number;
     let pull: Value = context
         .session
-        .get_json(&remote.api(&format!("/pulls/{number}")), "Could not load the pull request")
+        .get_json(
+            &remote.api(&format!("/pulls/{number}")),
+            "Could not load the pull request",
+        )
         .await?;
     let head = text(&pull, "/head/ref");
     let base = text(&pull, "/base/ref");
@@ -1002,10 +1097,20 @@ pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) 
 
     let mut body = json!({ "merge_method": method, "sha": head_sha });
     if method != "rebase" {
-        if let Some(title) = request.commit_title.as_deref().map(str::trim).filter(|title| !title.is_empty()) {
+        if let Some(title) = request
+            .commit_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
             body["commit_title"] = json!(title);
         }
-        if let Some(message) = request.commit_message.as_deref().map(str::trim).filter(|message| !message.is_empty()) {
+        if let Some(message) = request
+            .commit_message
+            .as_deref()
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+        {
             body["commit_message"] = json!(message);
         }
     }
@@ -1037,7 +1142,10 @@ pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) 
             .await;
         match deleted {
             Ok(_) => notes.push(format!("Deleted {head} on GitHub")),
-            Err(error) if error.to_ascii_lowercase().contains("reference does not exist") => {}
+            Err(error)
+                if error
+                    .to_ascii_lowercase()
+                    .contains("reference does not exist") => {}
             Err(error) => notes.push(error),
         }
     }
@@ -1045,7 +1153,9 @@ pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) 
     if same_repo && !head.is_empty() && !base.is_empty() {
         let repo_path = context.path.clone();
         let delete_local = request.delete_branch;
-        let local = blocking(move || update_after_merge(&repo_path, &head, &base, &head_sha, delete_local)).await;
+        let local =
+            blocking(move || update_after_merge(&repo_path, &head, &base, &head_sha, delete_local))
+                .await;
         match local {
             Ok(local) => notes.extend(local),
             Err(error) => notes.push(error),
@@ -1054,7 +1164,12 @@ pub async fn merge_pull_request(path: String, request: MergePullRequestRequest) 
     Ok(notes.join(". "))
 }
 
-pub async fn review_pull_request(path: String, number: u64, event: String, body: String) -> Result<String, String> {
+pub async fn review_pull_request(
+    path: String,
+    number: u64,
+    event: String,
+    body: String,
+) -> Result<String, String> {
     let event = event.trim().to_ascii_uppercase();
     let body = body.trim().to_string();
     let label = match event.as_str() {
@@ -1083,7 +1198,11 @@ pub async fn review_pull_request(path: String, number: u64, event: String, body:
     Ok(format!("{label} #{number}"))
 }
 
-pub async fn comment_pull_request(path: String, number: u64, body: String) -> Result<String, String> {
+pub async fn comment_pull_request(
+    path: String,
+    number: u64,
+    body: String,
+) -> Result<String, String> {
     let body = body.trim().to_string();
     if body.is_empty() {
         return Err("Write a comment first.".into());
@@ -1101,7 +1220,10 @@ pub async fn comment_pull_request(path: String, number: u64, body: String) -> Re
     Ok(format!("Commented on #{number}"))
 }
 
-pub async fn update_pull_request(path: String, request: UpdatePullRequestRequest) -> Result<String, String> {
+pub async fn update_pull_request(
+    path: String,
+    request: UpdatePullRequestRequest,
+) -> Result<String, String> {
     let mut payload = serde_json::Map::new();
     let mut changes = Vec::new();
     if let Some(title) = request.title.as_deref().map(str::trim) {
@@ -1140,11 +1262,18 @@ pub async fn update_pull_request(path: String, request: UpdatePullRequestRequest
     Ok(format!("{} #{number}", changes.join(" and ")))
 }
 
-pub async fn set_pull_request_draft(path: String, number: u64, draft: bool) -> Result<String, String> {
+pub async fn set_pull_request_draft(
+    path: String,
+    number: u64,
+    draft: bool,
+) -> Result<String, String> {
     let context = repo_context(&path).await?;
     let pull: Value = context
         .session
-        .get_json(&context.remote.api(&format!("/pulls/{number}")), "Could not load the pull request")
+        .get_json(
+            &context.remote.api(&format!("/pulls/{number}")),
+            "Could not load the pull request",
+        )
         .await?;
     let id = text(&pull, "/node_id");
     if id.is_empty() {
@@ -1188,7 +1317,11 @@ fn fork_branch_name(number: u64, head: &str) -> String {
         .collect::<Vec<_>>()
         .join("-");
     let cleaned = cleaned.trim_matches(['-', '.']).replace("..", ".");
-    let cleaned = cleaned.strip_suffix(".lock").unwrap_or(&cleaned).trim_end_matches('.').to_string();
+    let cleaned = cleaned
+        .strip_suffix(".lock")
+        .unwrap_or(&cleaned)
+        .trim_end_matches('.')
+        .to_string();
     if cleaned.is_empty() {
         format!("pr-{number}")
     } else {
@@ -1196,7 +1329,12 @@ fn fork_branch_name(number: u64, head: &str) -> String {
     }
 }
 
-fn checkout_pull_request_branch(path: &Path, number: u64, head: &str, same_repo: bool) -> Result<String, String> {
+fn checkout_pull_request_branch(
+    path: &Path,
+    number: u64,
+    head: &str,
+    same_repo: bool,
+) -> Result<String, String> {
     if same_repo {
         let head = clean_branch_name(head)?;
         let refspec = format!("+refs/heads/{head}:refs/remotes/origin/{head}");
@@ -1205,7 +1343,9 @@ fn checkout_pull_request_branch(path: &Path, number: u64, head: &str, same_repo:
             checkout_branch(path, &head)?;
             let remote = format!("origin/{head}");
             if git(path, &["merge", "--ff-only", &remote]).is_err() {
-                return Ok(format!("Checked out {head}. It has local commits, so it was not updated"));
+                return Ok(format!(
+                    "Checked out {head}. It has local commits, so it was not updated"
+                ));
             }
         } else {
             checkout_branch(path, &format!("origin/{head}"))?;
@@ -1241,7 +1381,10 @@ pub async fn checkout_pull_request(path: String, number: u64) -> Result<String, 
     let remote = &context.remote;
     let pull: Value = context
         .session
-        .get_json(&remote.api(&format!("/pulls/{number}")), "Could not load the pull request")
+        .get_json(
+            &remote.api(&format!("/pulls/{number}")),
+            "Could not load the pull request",
+        )
         .await?;
     let head = text(&pull, "/head/ref");
     if head.is_empty() {
@@ -1270,7 +1413,11 @@ pub async fn pull_request_counts(paths: Vec<String>) -> Vec<PullRequestCounts> {
                     .filter(|current| !current.detached)
                     .map(|current| current.name)
                     .unwrap_or_default();
-                Some(CountTarget { path, remote, branch })
+                Some(CountTarget {
+                    path,
+                    remote,
+                    branch,
+                })
             })
             .collect::<Vec<_>>()
     })
@@ -1279,7 +1426,12 @@ pub async fn pull_request_counts(paths: Vec<String>) -> Vec<PullRequestCounts> {
 
     let mut groups: HashMap<String, Vec<CountTarget>> = HashMap::new();
     for target in targets {
-        let account = target.remote.user.clone().unwrap_or_default().to_ascii_lowercase();
+        let account = target
+            .remote
+            .user
+            .clone()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         groups.entry(account).or_default().push(target);
     }
 
@@ -1301,7 +1453,9 @@ async fn count_chunk(session: &GithubSession, chunk: &[CountTarget]) -> Vec<Pull
     let mut fields = String::new();
     let mut variables = serde_json::Map::new();
     for (index, target) in chunk.iter().enumerate() {
-        declarations.push(format!("$o{index}: String!, $n{index}: String!, $b{index}: String!"));
+        declarations.push(format!(
+            "$o{index}: String!, $n{index}: String!, $b{index}: String!"
+        ));
         fields.push_str(&format!(
             "r{index}: repository(owner: $o{index}, name: $n{index}) {{ pullRequests(states: OPEN) {{ totalCount }} current: pullRequests(states: OPEN, headRefName: $b{index}, first: 5) {{ nodes {{ number isCrossRepository }} }} }} "
         ));
@@ -1311,7 +1465,12 @@ async fn count_chunk(session: &GithubSession, chunk: &[CountTarget]) -> Vec<Pull
     }
     let query = format!("query({}) {{ {fields} }}", declarations.join(", "));
     let Ok(data) = session
-        .graphql(&query, Value::Object(variables), "Could not count pull requests", true)
+        .graphql(
+            &query,
+            Value::Object(variables),
+            "Could not count pull requests",
+            true,
+        )
         .await
     else {
         return Vec::new();
@@ -1331,7 +1490,10 @@ async fn count_chunk(session: &GithubSession, chunk: &[CountTarget]) -> Vec<Pull
                     .and_then(Value::as_array)
                     .and_then(|nodes| {
                         nodes.iter().find(|node| {
-                            !node.get("isCrossRepository").and_then(Value::as_bool).unwrap_or(false)
+                            !node
+                                .get("isCrossRepository")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false)
                         })
                     })
                     .and_then(|node| node.get("number").and_then(Value::as_u64))
@@ -1354,12 +1516,26 @@ pub fn collect_pull_request_context(path: &Path, base: &str) -> Result<String, S
     } else if ref_exists(path, &format!("refs/heads/{base}")) {
         base.clone()
     } else {
-        return Err(format!("Branch {base} was not found. Refresh and try again."));
+        return Err(format!(
+            "Branch {base} was not found. Refresh and try again."
+        ));
     };
     let range = format!("{base_ref}..HEAD");
-    let log = git(path, &["log", "--no-merges", "-n", "60", "--format=- %s%n%b", &range])?;
+    let log = git(
+        path,
+        &[
+            "log",
+            "--no-merges",
+            "-n",
+            "60",
+            "--format=- %s%n%b",
+            &range,
+        ],
+    )?;
     if log.trim().is_empty() {
-        return Err(format!("This branch has no commits that are not on {base}."));
+        return Err(format!(
+            "This branch has no commits that are not on {base}."
+        ));
     }
     let three_dot = format!("{base_ref}...HEAD");
     let stat = git(path, &["diff", "--stat", &three_dot]).unwrap_or_default();
@@ -1394,8 +1570,14 @@ mod tests {
 
     #[test]
     fn parses_github_remote_urls() {
-        assert_eq!(parse_github_remote("https://github.com/acme/widget.git"), remote("acme", "widget", None));
-        assert_eq!(parse_github_remote("https://github.com/acme/widget"), remote("acme", "widget", None));
+        assert_eq!(
+            parse_github_remote("https://github.com/acme/widget.git"),
+            remote("acme", "widget", None)
+        );
+        assert_eq!(
+            parse_github_remote("https://github.com/acme/widget"),
+            remote("acme", "widget", None)
+        );
         assert_eq!(
             parse_github_remote("https://alice@github.com/acme/widget.git"),
             remote("acme", "widget", Some("alice"))
@@ -1404,12 +1586,30 @@ mod tests {
             parse_github_remote("https://alice%40contoso@github.com/acme/widget.git"),
             remote("acme", "widget", Some("alice@contoso"))
         );
-        assert_eq!(parse_github_remote("git@github.com:acme/widget.git"), remote("acme", "widget", None));
-        assert_eq!(parse_github_remote("ssh://git@github.com/acme/widget.git"), remote("acme", "widget", None));
-        assert_eq!(parse_github_remote("ssh://git@github.com:22/acme/widget"), remote("acme", "widget", None));
-        assert_eq!(parse_github_remote("https://gitlab.com/acme/widget.git"), None);
-        assert_eq!(parse_github_remote("https://github.com.evil.example/acme/widget"), None);
-        assert_eq!(parse_github_remote("https://github.com/acme/widget/extra"), None);
+        assert_eq!(
+            parse_github_remote("git@github.com:acme/widget.git"),
+            remote("acme", "widget", None)
+        );
+        assert_eq!(
+            parse_github_remote("ssh://git@github.com/acme/widget.git"),
+            remote("acme", "widget", None)
+        );
+        assert_eq!(
+            parse_github_remote("ssh://git@github.com:22/acme/widget"),
+            remote("acme", "widget", None)
+        );
+        assert_eq!(
+            parse_github_remote("https://gitlab.com/acme/widget.git"),
+            None
+        );
+        assert_eq!(
+            parse_github_remote("https://github.com.evil.example/acme/widget"),
+            None
+        );
+        assert_eq!(
+            parse_github_remote("https://github.com/acme/widget/extra"),
+            None
+        );
         assert_eq!(parse_github_remote("https://github.com/acme"), None);
         assert_eq!(parse_github_remote("C:\\repos\\widget"), None);
         assert_eq!(parse_github_remote("file:///github.com/acme/widget"), None);
@@ -1441,7 +1641,10 @@ mod tests {
         assert_eq!(summary.comments, 3);
         assert_eq!(summary.labels.len(), 1);
 
-        assert!(summary_from_graphql(&json!({ "number": 1, "url": "https://evil.example/pull/1" })).is_none());
+        assert!(
+            summary_from_graphql(&json!({ "number": 1, "url": "https://evil.example/pull/1" }))
+                .is_none()
+        );
         assert!(summary_from_graphql(&json!({ "title": "no number" })).is_none());
         let ghost = summary_from_graphql(&json!({ "number": 2, "url": "https://github.com/a/b/pull/2", "state": "MERGED", "author": null })).unwrap();
         assert_eq!(ghost.state, "merged");
@@ -1496,7 +1699,10 @@ mod tests {
             json!({ "state": "APPROVED", "user": { "login": "amy" } }),
             json!({ "state": "CHANGES_REQUESTED", "user": { "login": "bo" } }),
         ];
-        assert_eq!(review_decision(&blocked).as_deref(), Some("changes_requested"));
+        assert_eq!(
+            review_decision(&blocked).as_deref(),
+            Some("changes_requested")
+        );
         assert_eq!(review_decision(&[]), None);
     }
 
@@ -1506,10 +1712,16 @@ mod tests {
         assert_eq!(run.state, "failure");
         let pending = check_from_run(&json!({ "name": "test", "status": "in_progress" })).unwrap();
         assert_eq!(pending.state, "pending");
-        let status = check_from_status(&json!({ "context": "ci/x", "state": "success", "target_url": "javascript:alert(1)" })).unwrap();
+        let status = check_from_status(
+            &json!({ "context": "ci/x", "state": "success", "target_url": "javascript:alert(1)" }),
+        )
+        .unwrap();
         assert_eq!(status.url, None);
         assert_eq!(checks_rollup(&[status.clone()]).as_deref(), Some("success"));
-        assert_eq!(checks_rollup(&[status, pending.clone()]).as_deref(), Some("pending"));
+        assert_eq!(
+            checks_rollup(&[status, pending.clone()]).as_deref(),
+            Some("pending")
+        );
         assert_eq!(checks_rollup(&[pending, run]).as_deref(), Some("failure"));
         assert_eq!(checks_rollup(&[]), None);
     }
@@ -1517,8 +1729,11 @@ mod tests {
     #[test]
     fn file_patches_get_a_diff_header() {
         let file = file_from_rest(&json!({ "filename": "src/new.rs", "status": "added", "additions": 1, "patch": "@@ -0,0 +1 @@\n+hi" })).unwrap();
-        assert!(file.patch.starts_with("diff --git a/src/new.rs b/src/new.rs\n--- /dev/null\n+++ b/src/new.rs\n@@"));
-        let binary = file_from_rest(&json!({ "filename": "logo.png", "status": "modified" })).unwrap();
+        assert!(file.patch.starts_with(
+            "diff --git a/src/new.rs b/src/new.rs\n--- /dev/null\n+++ b/src/new.rs\n@@"
+        ));
+        let binary =
+            file_from_rest(&json!({ "filename": "logo.png", "status": "modified" })).unwrap();
         assert!(binary.no_patch);
         assert!(binary.patch.is_empty());
     }
@@ -1545,7 +1760,11 @@ mod tests {
             r#"{"message":"Validation Failed","errors":[{"message":"A pull request already exists for acme:feature."}]}"#,
         );
         assert!(message.contains("already exists"));
-        let secret = request_error("Could not merge", 405, r#"{"message":"bad ghp_abcdefghijklmnopqrstuvwxyz"}"#);
+        let secret = request_error(
+            "Could not merge",
+            405,
+            r#"{"message":"bad ghp_abcdefghijklmnopqrstuvwxyz"}"#,
+        );
         assert!(!secret.contains("ghp_"));
     }
 }

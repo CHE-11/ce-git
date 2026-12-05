@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Shield, Upload } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Shield, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AiPrompts, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
 import type { EditorId } from "../../lib/editors";
@@ -164,6 +164,7 @@ export function RepoDetail({
   const visitStartedAt = useRef(Math.floor(Date.now() / 1000));
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
+  const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [stashId, setStashId] = useState<string | null>(null);
   const [stashFileList, setStashFileList] = useState<StashFile[]>([]);
   const [stashFilePath, setStashFilePath] = useState<string | null>(null);
@@ -411,9 +412,11 @@ export function RepoDetail({
             ) : null}
           </div>
         </div>
-        <p id="repo-detail-path" className="truncate text-xs text-zinc-500" title={path}>
-          {path}
-        </p>
+        {headerCollapsed ? null : (
+          <p id="repo-detail-path" className="truncate text-xs text-zinc-500" title={path}>
+            {path}
+          </p>
+        )}
         <div id="repo-detail-badges" className="mt-2 flex flex-wrap gap-1.5">
           <Badge id="badge-graph" tone={graphOpen ? "violet" : "grey"} title="Commit graph" pressed={graphOpen} onClick={onToggleGraph}>
             <GitGraphIcon className="size-3.5" />
@@ -445,34 +448,56 @@ export function RepoDetail({
             <span id="badge-branch-name">{status?.branch ?? "…"}</span>
             <ChevronDown id="badge-branch-chevron" className="size-3" />
           </button>
-          {status?.gist ? (
-            <Badge id="badge-gist" tone="violet" title="Origin is a GitHub gist">
-              Gist
-            </Badge>
-          ) : null}
-          {status?.upstream ? (
-            <Badge id="badge-upstream">{status.upstream}</Badge>
-          ) : (
-            <Badge id="badge-upstream">No upstream</Badge>
-          )}
-          <Badge id="badge-ahead" tone={status && status.ahead > 0 ? "green" : "neutral"}>
-            ↑ {status?.ahead ?? 0}
-          </Badge>
-          <Badge id="badge-behind" tone={status && status.behind > 0 ? "amber" : "neutral"}>
-            ↓ {status?.behind ?? 0}
-          </Badge>
-          {status?.defaultBranch ? <Badge id="badge-default">default {status.defaultBranch}</Badge> : null}
-          {status ? (
-            status.dirty ? (
-              <Badge id="badge-dirty" tone="amber">
-                Uncommitted
-              </Badge>
+          <button
+            id="badge-details-toggle"
+            type="button"
+            aria-expanded={!headerCollapsed}
+            aria-controls="repo-detail-path badge-status-group"
+            title={headerCollapsed ? "Show the path and branch status" : "Hide the path and branch status"}
+            onClick={() => setHeaderCollapsed((collapsed) => !collapsed)}
+            className="inline-flex items-center gap-1 rounded bg-zinc-800 px-1.5 py-0.5 text-xs font-medium text-zinc-300 hover:bg-zinc-700 hover:text-zinc-200"
+          >
+            {headerCollapsed ? (
+              <ChevronsUpDown id="badge-details-toggle-icon" className="size-3" />
             ) : (
-              <Badge id="badge-clean" tone="green">
-                Clean
+              <ChevronsDownUp id="badge-details-toggle-icon" className="size-3" />
+            )}
+            <span id="badge-details-toggle-label" className="text-[8px]">
+              {headerCollapsed ? "Expand" : "Collapse"}
+            </span>
+          </button>
+          {headerCollapsed ? null : (
+            <span id="badge-status-group" className="contents">
+              {status?.gist ? (
+                <Badge id="badge-gist" tone="violet" title="Origin is a GitHub gist">
+                  Gist
+                </Badge>
+              ) : null}
+              {status?.upstream ? (
+                <Badge id="badge-upstream">{status.upstream}</Badge>
+              ) : (
+                <Badge id="badge-upstream">No upstream</Badge>
+              )}
+              <Badge id="badge-ahead" tone={status && status.ahead > 0 ? "green" : "neutral"}>
+                ↑ {status?.ahead ?? 0}
               </Badge>
-            )
-          ) : null}
+              <Badge id="badge-behind" tone={status && status.behind > 0 ? "amber" : "neutral"}>
+                ↓ {status?.behind ?? 0}
+              </Badge>
+              {status?.defaultBranch ? <Badge id="badge-default">default {status.defaultBranch}</Badge> : null}
+              {status ? (
+                status.dirty ? (
+                  <Badge id="badge-dirty" tone="amber">
+                    Uncommitted
+                  </Badge>
+                ) : (
+                  <Badge id="badge-clean" tone="green">
+                    Clean
+                  </Badge>
+                )
+              ) : null}
+            </span>
+          )}
         </div>
         {status?.error ? (
           <p id="repo-detail-error" className="mt-2 text-sm text-red-400">

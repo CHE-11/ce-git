@@ -190,7 +190,9 @@ fn pull_request_system_prompt(custom: &str) -> String {
     if custom.is_empty() {
         PULL_REQUEST_PROMPT.to_string()
     } else {
-        format!("{PULL_REQUEST_PROMPT}\n\nAlso follow this style guidance where it fits a pull request:\n{custom}")
+        format!(
+            "{PULL_REQUEST_PROMPT}\n\nAlso follow this style guidance where it fits a pull request:\n{custom}"
+        )
     }
 }
 

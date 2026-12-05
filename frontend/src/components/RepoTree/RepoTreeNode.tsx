@@ -34,6 +34,7 @@ type RepoTreeNodeProps = {
   behindFolders: ReadonlySet<string>;
   trailing?: ReactNode;
   onOpenBranch: (path: string) => void;
+  onOpenPullRequests: (path: string) => void;
   actionsDisabled?: boolean;
 };
 
@@ -58,6 +59,7 @@ export function RepoTreeNode({
   behindFolders,
   trailing,
   onOpenBranch,
+  onOpenPullRequests,
   actionsDisabled = false,
   allowRootCollapse = true,
 }: RepoTreeNodeProps) {
@@ -179,14 +181,20 @@ export function RepoTreeNode({
           {node.name}
         </span>
         {openPrs > 0 ? (
-          <span
+          <button
             id={domId("tree-prs", node.path)}
-            className="inline-flex shrink-0 items-center gap-0.5 text-xs text-emerald-400"
-            title={`${openPrs} open pull request${openPrs === 1 ? "" : "s"}`}
+            type="button"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded border-0 bg-transparent px-0.5 text-xs text-emerald-400 hover:bg-emerald-950 hover:text-emerald-300"
+            title={`${openPrs} open pull request${openPrs === 1 ? "" : "s"}. Click to open.`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenPullRequests(node.path);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
           >
             <GitPullRequest id={domId("tree-prs-icon", node.path)} className="size-3" />
             {openPrs}
-          </span>
+          </button>
         ) : null}
         {showRootPath || status || trailing || folderDirty || folderBehind ? (
           <span id={domId("tree-aside", node.path)} className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
@@ -217,6 +225,15 @@ export function RepoTreeNode({
                 >
                   {status.branch}
                 </button>
+                {status.branchCount > 0 ? (
+                  <span
+                    id={domId("tree-branch-count", node.path)}
+                    className="tabular-nums text-zinc-500"
+                    title={`${status.branchCount} local branch${status.branchCount === 1 ? "" : "es"}`}
+                  >
+                    {status.branchCount}
+                  </span>
+                ) : null}
                 {status.ahead > 0 ? (
                   <span id={domId("tree-ahead", node.path)} className="text-emerald-400">
                     ↑{status.ahead}
@@ -314,6 +331,7 @@ export function RepoTreeNode({
               dirtyFolders={dirtyFolders}
               behindFolders={behindFolders}
               onOpenBranch={onOpenBranch}
+              onOpenPullRequests={onOpenPullRequests}
               actionsDisabled={actionsDisabled}
             />
           ))}

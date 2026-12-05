@@ -1,10 +1,11 @@
-import { Check, CircleAlert, Loader2, MessageSquare, Pencil, X } from "lucide-react";
+import { Check, ChevronsDownUp, ChevronsUpDown, CircleAlert, Loader2, MessageSquare, Pencil, X } from "lucide-react";
 import { useState } from "react";
 import type { PullRequestDetail, PullRequestReviewEvent, PullRequestTimelineItem } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { commentPullRequest, reviewPullRequest, updatePullRequest } from "../../lib/git-client";
 import { absoluteTime, relativeTime } from "../../lib/time";
 import { Button } from "../Button";
+import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestMergeBox } from "./PullRequestMergeBox";
 
 type PullRequestConversationProps = {
@@ -37,6 +38,7 @@ export function PullRequestConversation({ path, detail, disabled, working, act, 
   const pull = detail.pull;
   const number = pull.number;
   const [editingBody, setEditingBody] = useState(false);
+  const [bodyCollapsed, setBodyCollapsed] = useState(false);
   const [bodyDraft, setBodyDraft] = useState("");
   const [comment, setComment] = useState("");
 
@@ -52,6 +54,7 @@ export function PullRequestConversation({ path, detail, disabled, working, act, 
 
   const reviewable = pull.state === "open" && !detail.viewerIsAuthor;
   const hasText = comment.trim().length > 0;
+  const hasBody = detail.body.trim().length > 0;
 
   return (
     <div id="pr-conversation" className="min-h-0 flex-1 overflow-auto px-4 py-3">
@@ -63,21 +66,41 @@ export function PullRequestConversation({ path, detail, disabled, working, act, 
             </span>{" "}
             opened this <span title={absoluteTime(pull.createdAt)}>{relativeTime(pull.createdAt)}</span>
           </span>
-          {!editingBody && pull.state !== "merged" ? (
-            <Button
-              id="pr-description-edit"
-              variant="ghost"
-              size="xs"
-              disabled={disabled}
-              onClick={() => {
-                setBodyDraft(detail.body);
-                setEditingBody(true);
-              }}
-            >
-              <Pencil id="pr-description-edit-icon" className="size-3" />
-              <span id="pr-description-edit-label">Edit</span>
-            </Button>
-          ) : null}
+          <div id="pr-description-actions" className="flex items-center gap-1">
+            {!editingBody && hasBody ? (
+              <Button
+                id="pr-description-collapse"
+                variant="ghost"
+                size="xs"
+                aria-expanded={!bodyCollapsed}
+                aria-controls="pr-description-body"
+                title={bodyCollapsed ? "Show the full description" : "Shrink the description"}
+                onClick={() => setBodyCollapsed((collapsed) => !collapsed)}
+              >
+                {bodyCollapsed ? (
+                  <ChevronsUpDown id="pr-description-collapse-icon" className="size-3" />
+                ) : (
+                  <ChevronsDownUp id="pr-description-collapse-icon" className="size-3" />
+                )}
+                <span id="pr-description-collapse-label">{bodyCollapsed ? "Expand" : "Collapse"}</span>
+              </Button>
+            ) : null}
+            {!editingBody && pull.state !== "merged" ? (
+              <Button
+                id="pr-description-edit"
+                variant="ghost"
+                size="xs"
+                disabled={disabled}
+                onClick={() => {
+                  setBodyDraft(detail.body);
+                  setEditingBody(true);
+                }}
+              >
+                <Pencil id="pr-description-edit-icon" className="size-3" />
+                <span id="pr-description-edit-label">Edit</span>
+              </Button>
+            ) : null}
+          </div>
         </header>
         {editingBody ? (
           <div id="pr-description-editor" className="flex flex-col gap-2 p-3">
@@ -110,9 +133,29 @@ export function PullRequestConversation({ path, detail, disabled, working, act, 
             </div>
           </div>
         ) : (
-          <div id="pr-description-body" className={cn("px-3 py-2.5 text-sm whitespace-pre-wrap wrap-break-word", detail.body.trim() ? "text-zinc-200" : "text-zinc-500 italic")}>
-            {detail.body.trim() || "No description provided."}
-          </div>
+          hasBody ? (
+            <div id="pr-description-body-frame" className="relative">
+              <PullRequestMarkdown
+                id="pr-description-body"
+                source={detail.body}
+                className={cn("px-3 py-2.5", bodyCollapsed && "max-h-24 overflow-hidden")}
+                onOpenUrl={onOpenUrl}
+              />
+              {bodyCollapsed ? (
+                <button
+                  id="pr-description-collapsed-fade"
+                  type="button"
+                  aria-label="Show the full description"
+                  onClick={() => setBodyCollapsed(false)}
+                  className="absolute inset-x-0 bottom-0 h-12 rounded-b-md bg-linear-to-b from-transparent to-zinc-950"
+                />
+              ) : null}
+            </div>
+          ) : (
+            <div id="pr-description-body" className="px-3 py-2.5 text-sm text-zinc-500 italic">
+              No description provided.
+            </div>
+          )
         )}
       </article>
 
@@ -144,9 +187,13 @@ export function PullRequestConversation({ path, detail, disabled, working, act, 
                     </button>
                   ) : null}
                 </header>
-                <div id={`pr-timeline-body-${item.id}`} className={cn("px-3 py-2 text-sm whitespace-pre-wrap wrap-break-word", item.body.trim() ? "text-zinc-200" : "text-zinc-500 italic")}>
-                  {item.body.trim() || (item.kind === "review" ? "Left comments on specific lines. View them on GitHub." : "(empty comment)")}
-                </div>
+                {item.body.trim() ? (
+                  <PullRequestMarkdown id={`pr-timeline-body-${item.id}`} source={item.body} className="px-3 py-2" onOpenUrl={onOpenUrl} />
+                ) : (
+                  <div id={`pr-timeline-body-${item.id}`} className="px-3 py-2 text-sm text-zinc-500 italic">
+                    {item.kind === "review" ? "Left comments on specific lines. View them on GitHub." : "(empty comment)"}
+                  </div>
+                )}
               </li>
             );
           })}

@@ -444,9 +444,10 @@ pub fn open_github_url(url: &str) -> Result<(), String> {
     let url = url.trim();
     let allowed = url.starts_with("https://github.com/")
         && url.len() <= 2048
-        && url
-            .chars()
-            .all(|character| character.is_ascii_graphic() && !matches!(character, '"' | '\'' | '`' | '\\' | '<' | '>' | '^' | '|'));
+        && url.chars().all(|character| {
+            character.is_ascii_graphic()
+                && !matches!(character, '"' | '\'' | '`' | '\\' | '<' | '>' | '^' | '|')
+        });
     if !allowed {
         return Err("Only github.com links can be opened.".into());
     }

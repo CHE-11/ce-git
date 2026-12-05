@@ -1,6 +1,6 @@
-import type { RepoStatus, TreeNode } from "../../../types/git";
+import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../types/git";
 
-export type RepoTreeFilter = "dirty" | "ahead" | "behind" | "unpublished" | "selected";
+export type RepoTreeFilter = "dirty" | "ahead" | "behind" | "unpublished" | "pr" | "selected";
 
 export function collectRepos(node: TreeNode): TreeNode[] {
   const own = node.kind === "repo" ? [node] : [];
@@ -162,9 +162,13 @@ export function repoMatchesFilter(
   statuses: Record<string, RepoStatus>,
   selectedPaths: readonly string[],
   filter: RepoTreeFilter,
+  prCounts?: Record<string, PullRequestCounts>,
 ) {
   if (filter === "selected") {
     return selectedPaths.some((selected) => pathEquals(selected, path));
+  }
+  if (filter === "pr") {
+    return (prCounts?.[path]?.open ?? 0) > 0;
   }
   const status = statuses[path];
   if (!status) {
@@ -187,9 +191,10 @@ export function filterRepoTree(
   statuses: Record<string, RepoStatus>,
   selectedPaths: readonly string[],
   filter: RepoTreeFilter,
+  prCounts?: Record<string, PullRequestCounts>,
 ): TreeNode {
   return (
-    pruneToFilter(tree, statuses, selectedPaths, filter) ?? {
+    pruneToFilter(tree, statuses, selectedPaths, filter, prCounts) ?? {
       name: tree.name,
       path: tree.path,
       kind: "folder",
@@ -203,11 +208,12 @@ function pruneToFilter(
   statuses: Record<string, RepoStatus>,
   selectedPaths: readonly string[],
   filter: RepoTreeFilter,
+  prCounts?: Record<string, PullRequestCounts>,
 ): TreeNode | null {
   let childrenChanged = false;
   const children: TreeNode[] = [];
   for (const child of node.children) {
-    const next = pruneToFilter(child, statuses, selectedPaths, filter);
+    const next = pruneToFilter(child, statuses, selectedPaths, filter, prCounts);
     if (next !== child) {
       childrenChanged = true;
     }
@@ -216,7 +222,7 @@ function pruneToFilter(
     }
   }
 
-  const matches = node.kind === "repo" && repoMatchesFilter(node.path, statuses, selectedPaths, filter);
+  const matches = node.kind === "repo" && repoMatchesFilter(node.path, statuses, selectedPaths, filter, prCounts);
   if (!matches && children.length === 0) {
     return null;
   }

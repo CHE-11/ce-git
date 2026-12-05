@@ -133,6 +133,7 @@ const filterEmpty: Record<RepoTreeFilter, string> = {
   ahead: "No repositories are ahead of their upstream.",
   behind: "No repositories are behind the remote default branch.",
   unpublished: "Every repository already has a remote.",
+  pr: "No repositories have open pull requests.",
 };
 
 function treeHasRepos(tree: TreeNode) {
@@ -209,6 +210,17 @@ function summarize(statuses: Record<string, RepoStatus>) {
   return { dirty, ahead, behind, unpublished };
 }
 
+function countReposWithPullRequests(trees: TreeNode[], prCounts: Record<string, PullRequestCounts> | undefined) {
+  if (!prCounts) {
+    return 0;
+  }
+  const repos: TreeNode[] = [];
+  for (const tree of trees) {
+    collectRepos(tree, repos);
+  }
+  return repos.filter((repo) => (prCounts[repo.path]?.open ?? 0) > 0).length;
+}
+
 type TreeMenu = {
   node: TreeNode;
   x: number;
@@ -280,10 +292,10 @@ export function RepoTree({
       });
     }
     if (filter) {
-      return trees.map((node) => filterRepoTree(node, statuses, [], filter)).filter(treeHasRepos);
+      return trees.map((node) => filterRepoTree(node, statuses, [], filter, prCounts)).filter(treeHasRepos);
     }
     return trees;
-  }, [trees, statuses, filter, searchQuery]);
+  }, [trees, statuses, prCounts, filter, searchQuery]);
   const { dirtyFolders, behindFolders } = useMemo(() => {
     const dirty = new Set<string>();
     const behind = new Set<string>();
@@ -315,6 +327,7 @@ export function RepoTree({
   const allCollapsed = folderPaths.length > 0 && folderPaths.every((path) => collapsedView[path]);
   const removedCount = countRemovedUnder(rootPaths, removedRepos);
   const summary = summarize(statuses);
+  const pullRequestRepos = countReposWithPullRequests(trees, prCounts);
 
   function toggleFilter(next: RepoTreeFilter) {
     if (filter === next && !searchQuery) {
@@ -493,7 +506,7 @@ export function RepoTree({
       </form>
       {panelOpen ? (
       <>
-      <div id="repo-tree-filters" className="flex flex-wrap items-center justify-between gap-0.5 overflow-hidden border-b border-zinc-800 px-1.5 select-none h-6.75">
+      <div id="repo-tree-filters" className="flex min-h-6.75 flex-wrap items-center justify-between gap-0.5 overflow-hidden border-b border-zinc-800 px-1.5 select-none">
         <div className="flex flex-wrap items-center justify-center gap-0.5 select-none">
           <button
             id="repo-tree-show-prs"
@@ -557,6 +570,15 @@ export function RepoTree({
             pressed={activeFilter === "unpublished"}
             title="Show repositories with no remote. Push creates a private GitHub repo when the GitHub CLI is available."
             onClick={() => toggleFilter("unpublished")}
+          />
+          <RepoTreeFilterStat
+            id="repo-filter-pr"
+            label="PR"
+            value={String(pullRequestRepos)}
+            valueClassName={pullRequestRepos > 0 ? "text-emerald-300" : undefined}
+            pressed={activeFilter === "pr"}
+            title="Show repositories with open pull requests"
+            onClick={() => toggleFilter("pr")}
           />
         </div>
         {activeFilter ? (

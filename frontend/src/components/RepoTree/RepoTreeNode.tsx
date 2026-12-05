@@ -77,7 +77,7 @@ export function RepoTreeNode({
   const folderDirty = !isRepo && dirtyFolders.has(node.path);
   const folderBehind = !isRepo && behindFolders.has(node.path);
   const targeted = node.path === contextPath;
-  const dimmed = filter !== null && isRepo && !repoMatchesFilter(node.path, statuses, [], filter);
+  const dimmed = filter !== null && isRepo && !repoMatchesFilter(node.path, statuses, [], filter, prCounts);
   const folderVar = folderVars?.get(node.path) ?? null;
   const tintBackground = folderColorMode === "background" && folderVar !== null;
   const tintFont = folderColorMode === "font" && folderVar !== null;

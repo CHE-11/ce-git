@@ -5,6 +5,7 @@ mod dev_feedback;
 mod editor;
 mod files;
 mod git;
+mod terminal;
 mod update;
 
 use std::path::{Path, PathBuf};
@@ -682,6 +683,53 @@ async fn open_in_terminal(path: String, command: Option<String>) -> Result<(), S
 }
 
 #[tauri::command]
+async fn security_terminal_open(
+    app: tauri::AppHandle,
+    path: String,
+    rows: u16,
+    cols: u16,
+) -> Result<terminal::OpenedTerminal, String> {
+    tauri::async_runtime::spawn_blocking(move || terminal::open(app, Path::new(&path), rows, cols))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn security_terminal_write(data: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || terminal::write(&data))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn security_terminal_resize(rows: u16, cols: u16) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || terminal::resize(rows, cols))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn security_terminal_close(generation: u64) {
+    tauri::async_runtime::spawn_blocking(move || terminal::close(generation))
+        .await
+        .ok();
+}
+
+#[tauri::command]
+async fn security_script_text(script_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::security_script_text(&script_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_security_script(path: String, script_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || terminal::run_script(Path::new(&path), &script_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn reveal_in_explorer(path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || files::reveal_path(Path::new(&path)))
         .await
@@ -792,6 +840,12 @@ pub fn run() {
             finish_merge,
             abort_merge,
             open_in_terminal,
+            security_terminal_open,
+            security_terminal_write,
+            security_terminal_resize,
+            security_terminal_close,
+            security_script_text,
+            open_security_script,
             reveal_in_explorer,
             init_repo,
             clone_repo,

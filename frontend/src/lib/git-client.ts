@@ -268,6 +268,34 @@ export function openInTerminal(path: string, command?: "gh auth login") {
   return invoke<void>("open_in_terminal", { path, command: command ?? null });
 }
 
+export function openSecurityScript(path: string, scriptId: string) {
+  return invoke<void>("open_security_script", { path, scriptId });
+}
+
+export function securityScriptText(scriptId: string) {
+  return invoke<string>("security_script_text", { scriptId });
+}
+
+export type SecurityTerminalSession = {
+  generation: number;
+};
+
+export function openSecurityTerminal(path: string, rows: number, cols: number) {
+  return invoke<SecurityTerminalSession>("security_terminal_open", { path, rows, cols });
+}
+
+export function writeSecurityTerminal(data: string) {
+  return invoke<void>("security_terminal_write", { data });
+}
+
+export function resizeSecurityTerminal(rows: number, cols: number) {
+  return invoke<void>("security_terminal_resize", { rows, cols });
+}
+
+export function closeSecurityTerminal(generation: number) {
+  return invoke<void>("security_terminal_close", { generation });
+}
+
 export function initRepo(path: string) {
   return invoke<void>("init_repo", { path });
 }

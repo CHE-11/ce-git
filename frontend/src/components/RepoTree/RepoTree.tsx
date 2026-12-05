@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import { ChevronsDown, ChevronsUp, PanelLeftClose, PanelLeftOpen, Search, X } from "lucide-react";
+import { ChevronsDown, ChevronsUp, GitPullRequest, PanelLeftClose, PanelLeftOpen, Search, Slash, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -27,6 +27,7 @@ const MAX_WIDTH = 640;
 const COLLAPSED_WIDTH = 40;
 const WIDTH_KEY = "ce-git.repo-tree-width";
 const OPEN_KEY = "ce-git.repo-tree-open";
+const SHOW_PRS_KEY = "ce-git.repo-tree-show-prs";
 
 function sidebarLimit() {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.floor(window.innerWidth * 0.6)));
@@ -78,6 +79,22 @@ function storeOpen(open: boolean) {
     localStorage.setItem(OPEN_KEY, open ? "1" : "0");
   } catch {
     // Ignore quota and private-mode failures; the panel still toggles for this session.
+  }
+}
+
+function readStoredShowPrs() {
+  try {
+    return localStorage.getItem(SHOW_PRS_KEY) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+function storeShowPrs(show: boolean) {
+  try {
+    localStorage.setItem(SHOW_PRS_KEY, show ? "1" : "0");
+  } catch {
+    // Ignore quota and private-mode failures; the toggle still applies for this session.
   }
 }
 
@@ -235,6 +252,7 @@ export function RepoTree({
   const [pending, setPending] = useState<TreeAction | null>(null);
   const [width, setWidth] = useState(readStoredWidth);
   const [panelOpen, setPanelOpen] = useState(readStoredOpen);
+  const [showPrCounts, setShowPrCounts] = useState(readStoredShowPrs);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const dragStart = useRef<{ x: number; width: number } | null>(null);
@@ -475,6 +493,33 @@ export function RepoTree({
       <>
       <div id="repo-tree-filters" className="flex flex-wrap items-center justify-between gap-0.5 overflow-hidden border-b border-zinc-800 px-1.5 select-none h-6.75">
         <div className="flex flex-wrap items-center justify-center gap-0.5 select-none">
+          <button
+            id="repo-tree-show-prs"
+            type="button"
+            title={showPrCounts ? "Hide pull request counts" : "Show pull request counts"}
+            aria-label={showPrCounts ? "Hide pull request counts" : "Show pull request counts"}
+            aria-pressed={showPrCounts}
+            onClick={() => {
+              setShowPrCounts((current) => {
+                const next = !current;
+                storeShowPrs(next);
+                return next;
+              });
+            }}
+            className={cn(
+              "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200",
+              showPrCounts && "text-emerald-400 hover:text-emerald-300",
+            )}
+          >
+            {showPrCounts ? (
+              <GitPullRequest id="repo-tree-show-prs-icon" className="size-3.5" />
+            ) : (
+              <span id="repo-tree-show-prs-off" className="relative inline-flex size-3.5 items-center justify-center">
+                <GitPullRequest id="repo-tree-show-prs-icon" className="size-3.5" aria-hidden="true" />
+                <Slash id="repo-tree-show-prs-slash" className="absolute inset-0 size-3.5" aria-hidden="true" strokeWidth={2.5} />
+              </span>
+            )}
+          </button>
           <RepoTreeFilterStat
             id="repo-filter-dirty"
             label="Dirty"
@@ -542,7 +587,7 @@ export function RepoTree({
                   rootPath={node.path}
                   depth={0}
                   statuses={statuses}
-                  prCounts={prCounts}
+                  prCounts={showPrCounts ? prCounts : undefined}
                   activePath={activePath}
                   collapsed={collapsedView}
                   contextPath={menu?.node.path ?? null}

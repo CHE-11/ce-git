@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Upload } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ChevronDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Shield, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { AiPrompts, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
 import type { EditorId } from "../../lib/editors";
@@ -91,7 +91,20 @@ type RepoDetailProps = {
   headCommit: LastCommit | null;
   onAmend: () => void;
   onUncommit: () => void;
+  securityOpen: boolean;
+  onToggleSecurity: () => void;
 };
+
+function SecurityBadge({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+  return (
+    <Badge id="badge-security" tone={open ? "violet" : "grey"} title="Security checks" pressed={open} onClick={onToggle}>
+      <Shield id="badge-security-icon" className="size-3.5" />
+      <span id="badge-security-label" className="ml-1 text-[8px]">
+        Security
+      </span>
+    </Badge>
+  );
+}
 
 export function RepoDetail({
   path,
@@ -140,6 +153,8 @@ export function RepoDetail({
   headCommit,
   onAmend,
   onUncommit,
+  securityOpen,
+  onToggleSecurity,
 }: RepoDetailProps) {
   const files = diff?.files ?? [];
   const untrackedCount = files.filter((file) => file.status === "untracked").length;
@@ -282,6 +297,11 @@ export function RepoDetail({
   if (!path) {
     return (
       <section id="repo-detail" className="flex min-w-0 flex-1 flex-col bg-zinc-950">
+        <header id="repo-detail-empty-header" className="border-b border-zinc-800 px-4 py-3">
+          <div id="repo-detail-empty-badges" className="flex flex-wrap gap-1.5">
+            <SecurityBadge open={securityOpen} onToggle={onToggleSecurity} />
+          </div>
+        </header>
         <div id="repo-detail-empty-wrap" className="flex flex-1 items-center justify-center">
           <p id="repo-detail-empty" className="text-sm text-zinc-500">
             Select a repository to see its changes.
@@ -412,6 +432,7 @@ export function RepoDetail({
               ) : null}
             </Badge>
           ) : null}
+          <SecurityBadge open={securityOpen} onToggle={onToggleSecurity} />
           <button
             id="badge-branch"
             type="button"

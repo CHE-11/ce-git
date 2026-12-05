@@ -19,6 +19,8 @@ import { GitPushConfirmationDialog } from "./components/Dialogs/GitPushConfirmat
 import { RestoreDialog } from "./components/Dialogs/RestoreDialog";
 import { FileExplorer } from "./components/FileExplorer/FileExplorer";
 import { RepoDetail } from "./components/RepoDetails/RepoDetail";
+import { SecurityPanel } from "./components/SecurityPanel";
+import { SecurityTerminal } from "./components/SecurityTerminal";
 import { RepoTree } from "./components/RepoTree/RepoTree";
 import { StatusBar } from "./components/StatusBar";
 import { Toolbar } from "./components/Toolbar";
@@ -44,6 +46,8 @@ export function HomePage() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [terminalReady, setTerminalReady] = useState(false);
   const [prsOpen, setPrsOpen] = useState(false);
   const [prFocus, setPrFocus] = useState<{ number: number | null; nonce: number }>({ number: null, nonce: 0 });
   const [createPrRepo, setCreatePrRepo] = useState<string | null>(null);
@@ -537,7 +541,21 @@ export function HomePage() {
           onFilter={setTreeFilter}
           treeStyle={workspace.treeStyle}
         />
-        {explorerPath ? (
+        {securityOpen ? (
+          <>
+            <SecurityTerminal path={workspace.activePath} onReady={setTerminalReady} onError={workspace.reportError} />
+            <SecurityPanel
+              repoPath={workspace.activePath}
+              ready={terminalReady}
+              onClose={() => {
+                setTerminalReady(false);
+                setSecurityOpen(false);
+              }}
+              onRunScript={(path, scriptId) => void workspace.openSecurityScript(path, scriptId)}
+              onError={workspace.reportError}
+            />
+          </>
+        ) : explorerPath ? (
           <FileExplorer
             key={explorerPath}
             repoPath={explorerPath}
@@ -639,6 +657,8 @@ export function HomePage() {
           headCommit={workspace.headCommit}
           onAmend={() => void workspace.amendActive()}
           onUncommit={() => void workspace.uncommitActive()}
+          securityOpen={securityOpen}
+          onToggleSecurity={() => setSecurityOpen((open) => !open)}
           onKeepStashFile={(id, path, source) => {
             if (workspace.activePath) {
               void workspace.keepStashFile(workspace.activePath, id, path, source);

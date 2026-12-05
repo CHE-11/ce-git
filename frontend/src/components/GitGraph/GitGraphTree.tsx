@@ -1,22 +1,43 @@
 import { History, Search, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from "react";
 import type { GraphCommit, GraphRef, RepoGraph } from "../../../../types/git";
 import { cn } from "../../lib/cn";
-import { GRAPH_COLUMN_WIDTH, GRAPH_GUTTER, GRAPH_ROW_HEIGHT, type GraphRow, type GraphStroke } from "../../lib/git-graph";
+import {
+  GRAPH_ROW_HEIGHT,
+  columnX,
+  commitSpine,
+  edgeIntersects,
+  edgeOnSpine,
+  edgePath,
+  type GraphEdge,
+  type GraphRow,
+} from "../../lib/git-graph";
 import { absoluteTime, relativeTime } from "../../lib/time";
 import { Button } from "../Button";
 
 const LANE_COLORS = ["#38bdf8", "#c084fc", "#34d399", "#fbbf24", "#fb7185", "#22d3ee", "#a3e635", "#f472b6"];
+const OVERSCAN = 12;
+
+export type GraphFocus = {
+  index: number;
+  nonce: number;
+};
 
 type GitGraphTreeProps = {
   path: string | null;
   graph: RepoGraph | null;
-  visible: GraphRow[];
+  rows: GraphRow[];
+  edges: GraphEdge[];
   laneWidth: number;
   loading: boolean;
   error: string | null;
   countLabel: string;
   query: string;
   onQuery: (query: string) => void;
+  onQueryKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
+  /** Hashes that match the search. Null when the field is empty. */
+  matchHashes: ReadonlySet<string> | null;
+  focus: GraphFocus | null;
   selectedHash: string | null;
   /** Commits that drop off the branch in the open go-back preview. */
   dropping: ReadonlySet<string>;
@@ -29,22 +50,6 @@ type GitGraphTreeProps = {
 
 function laneColor(index: number) {
   return LANE_COLORS[index % LANE_COLORS.length];
-}
-
-function columnX(column: number) {
-  return GRAPH_GUTTER + column * GRAPH_COLUMN_WIDTH + GRAPH_COLUMN_WIDTH / 2;
-}
-
-function strokePath(stroke: GraphStroke) {
-  const x1 = columnX(stroke.fromColumn);
-  const x2 = columnX(stroke.toColumn);
-  const y1 = stroke.fromY === "top" ? 0 : GRAPH_ROW_HEIGHT / 2;
-  const y2 = stroke.toY === "mid" ? GRAPH_ROW_HEIGHT / 2 : GRAPH_ROW_HEIGHT;
-  if (Math.abs(x1 - x2) < 0.5) {
-    return `M ${x1} ${y1} L ${x2} ${y2}`;
-  }
-  const bend = (y1 + y2) / 2;
-  return `M ${x1} ${y1} C ${x1} ${bend}, ${x2} ${bend}, ${x2} ${y2}`;
 }
 
 function refClass(kind: GraphRef["kind"]) {
@@ -61,13 +66,17 @@ function refToken(ref: GraphRef) {
 export function GitGraphTree({
   path,
   graph,
-  visible,
+  rows,
+  edges,
   laneWidth,
   loading,
   error,
   countLabel,
   query,
   onQuery,
+  onQueryKeyDown,
+  matchHashes,
+  focus,
   selectedHash,
   dropping,
   goBackDisabled,
@@ -76,6 +85,55 @@ export function GitGraphTree({
   onContextMenu,
   onLoadMore,
 }: GitGraphTreeProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
+  const [hoveredHash, setHoveredHash] = useState<string | null>(null);
+  const trackHeight = rows.length * GRAPH_ROW_HEIGHT;
+  const start = Math.max(0, Math.floor(scrollTop / GRAPH_ROW_HEIGHT) - OVERSCAN);
+  const end = Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / GRAPH_ROW_HEIGHT) + OVERSCAN);
+  const spine = useMemo(() => (hoveredHash ? commitSpine(rows, hoveredHash) : null), [rows, hoveredHash]);
+  const visibleEdges = useMemo(() => edges.filter((edge) => edgeIntersects(edge, start, end, rows.length)), [edges, start, end, rows.length]);
+  const showList = Boolean(path && graph && graph.commits.length > 0);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    setScrollTop(0);
+    const measure = () => setViewportHeight(el.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [path]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !focus) return;
+    const top = focus.index * GRAPH_ROW_HEIGHT;
+    const bottom = top + GRAPH_ROW_HEIGHT;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+    setScrollTop(el.scrollTop);
+  }, [focus]);
+
+  useEffect(() => {
+    if (!hoveredHash) return;
+    const index = rows.findIndex((row) => row.commit.hash === hoveredHash);
+    if (index < start || index >= end) setHoveredHash(null);
+  }, [hoveredHash, rows, start, end]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (el.scrollTop !== scrollTop) setScrollTop(el.scrollTop);
+  }, [trackHeight, scrollTop]);
+
+  const onScroll = (event: UIEvent<HTMLDivElement>) => {
+    setScrollTop(event.currentTarget.scrollTop);
+  };
+
   return (
     <div id="git-graph-tree" className="flex min-h-0 flex-1 flex-col">
       <header id="git-graph-header" className="border-b border-zinc-800 px-2 py-2">
@@ -103,6 +161,7 @@ export function GitGraphTree({
             type="text"
             value={query}
             onChange={(event) => onQuery(event.target.value)}
+            onKeyDown={onQueryKeyDown}
             placeholder="Search commits"
             aria-label="Search commits"
             disabled={!path}
@@ -120,7 +179,12 @@ export function GitGraphTree({
           {error}
         </p>
       ) : null}
-      <div id="git-graph-scroll" className="min-h-0 flex-1 overflow-auto">
+      {query && matchHashes && matchHashes.size === 0 ? (
+        <p id="git-graph-none" className="border-b border-zinc-800 px-3 py-1.5 text-xs text-zinc-500">
+          No commits match.
+        </p>
+      ) : null}
+      <div id="git-graph-scroll" ref={scrollRef} className="min-h-0 flex-1 overflow-auto" onScroll={onScroll}>
         {!path ? (
           <p id="git-graph-unselected" className="px-3 py-6 text-sm text-zinc-500">
             Select a repository to see its history.
@@ -133,67 +197,56 @@ export function GitGraphTree({
           <p id="git-graph-empty" className="px-3 py-6 text-sm text-zinc-500">
             No commits yet.
           </p>
-        ) : graph && visible.length === 0 ? (
-          <p id="git-graph-none" className="px-3 py-6 text-sm text-zinc-500">
-            No commits match.
-          </p>
-        ) : (
-          visible.map((row) => {
-            const commit = row.commit;
-            const hash = commit.hash;
-            const isHead = graph?.head === hash;
-            const pressed = selectedHash === hash;
-            const dropped = dropping.has(hash);
-            return (
-              <div id={`git-graph-row-wrap-${hash}`} key={hash} className="group relative">
-                <button
-                  id={`git-graph-row-${hash}`}
-                  type="button"
-                  aria-pressed={pressed}
-                  title={dropped ? `${commit.subject}\nRemoved from the branch if you go back` : commit.subject}
-                  onClick={() => onSelect(hash)}
-                  onContextMenu={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    onContextMenu(commit, event.clientX, event.clientY);
-                  }}
+        ) : showList ? (
+          <div id="git-graph-track" className="relative" style={{ height: trackHeight, minWidth: `max(100%, ${laneWidth + 280}px)` }}>
+            {Array.from({ length: Math.max(0, end - start) }, (_, offset) => {
+              const index = start + offset;
+              const row = rows[index];
+              const commit = row.commit;
+              const hash = commit.hash;
+              const isHead = graph?.head === hash;
+              const pressed = selectedHash === hash;
+              const dropped = dropping.has(hash);
+              const matched = matchHashes?.has(hash) ?? false;
+              const dimmed = Boolean(matchHashes && !matched);
+              return (
+                <div
+                  id={`git-graph-row-wrap-${hash}`}
+                  key={hash}
                   className={cn(
-                    "flex h-12 w-full min-w-0 items-center text-left hover:bg-zinc-900/70",
+                    "group absolute right-0 left-0 hover:bg-zinc-900/70",
                     pressed && "bg-zinc-800/80 hover:bg-zinc-800/80",
-                    dropped && "bg-rose-950/30 opacity-60 hover:bg-rose-950/40",
+                    dropped && "bg-rose-950/30 hover:bg-rose-950/40",
+                    matched && !pressed && !dropped && "bg-sky-950/40",
                   )}
+                  style={{ top: index * GRAPH_ROW_HEIGHT, height: GRAPH_ROW_HEIGHT }}
+                  onMouseEnter={() => setHoveredHash(hash)}
+                  onMouseLeave={() => setHoveredHash((current) => (current === hash ? null : current))}
                 >
-                  <svg
-                    id={`git-graph-lanes-${hash}`}
-                    viewBox={`0 0 ${laneWidth} ${GRAPH_ROW_HEIGHT}`}
-                    preserveAspectRatio="none"
-                    className="h-12 shrink-0"
-                    style={{ width: `${laneWidth / 16}rem` }}
-                    aria-hidden="true"
+                  <button
+                    id={`git-graph-row-${hash}`}
+                    type="button"
+                    aria-pressed={pressed}
+                    title={dropped ? `${commit.subject}\nRemoved from the branch if you go back` : commit.subject}
+                    onClick={() => onSelect(hash)}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onContextMenu(commit, event.clientX, event.clientY);
+                    }}
+                    className="absolute inset-0"
+                  />
+                  <div
+                    id={`git-graph-body-${hash}`}
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 flex items-center gap-2 pr-2 group-hover:pr-28 group-focus-within:pr-28",
+                      pressed && "pr-28",
+                      dropped && "opacity-60",
+                      dimmed && "opacity-40",
+                    )}
+                    style={{ left: laneWidth, right: 0 }}
                   >
-                    {row.strokes.map((stroke, index) => (
-                      <path
-                        id={`git-graph-stroke-${hash}-${index}`}
-                        key={`${stroke.fromColumn}-${stroke.toColumn}-${stroke.fromY}-${index}`}
-                        d={strokePath(stroke)}
-                        fill="none"
-                        stroke={laneColor(stroke.color)}
-                        strokeWidth={2}
-                        strokeLinecap="round"
-                      />
-                    ))}
-                    <circle
-                      id={`git-graph-node-${hash}`}
-                      cx={columnX(row.column)}
-                      cy={GRAPH_ROW_HEIGHT / 2}
-                      r={isHead ? 5 : 3.5}
-                      fill={laneColor(row.color)}
-                      stroke={isHead ? "#fafafa" : "#09090b"}
-                      strokeWidth={isHead ? 2 : 1}
-                    />
-                  </svg>
-                  <span id={`git-graph-body-${hash}`} className="flex min-w-0 flex-1 flex-col justify-center pr-3">
-                    <span id={`git-graph-summary-${hash}`} className="flex min-w-0 items-center gap-1">
+                    <span id={`git-graph-summary-${hash}`} className="flex min-w-0 flex-1 items-center gap-1">
                       {commit.refs.length > 0 ? (
                         <span id={`git-graph-refs-${hash}`} className="flex shrink-0 items-center gap-1">
                           {commit.refs.map((ref) => (
@@ -225,8 +278,8 @@ export function GitGraphTree({
                         {commit.subject || "(no message)"}
                       </span>
                     </span>
-                    <span id={`git-graph-meta-${hash}`} className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-4 text-zinc-500">
-                      <span id={`git-graph-author-${hash}`} className="truncate">
+                    <span id={`git-graph-meta-${hash}`} className="flex shrink-0 items-center gap-2 text-xs leading-4 text-zinc-500">
+                      <span id={`git-graph-author-${hash}`} className="max-w-28 truncate">
                         {commit.author || "Unknown"}
                       </span>
                       <span id={`git-graph-time-${hash}`} className="shrink-0" title={absoluteTime(commit.date)}>
@@ -236,29 +289,78 @@ export function GitGraphTree({
                         {hash.slice(0, 7)}
                       </span>
                     </span>
-                  </span>
-                </button>
-                {isHead ? null : (
-                  <Button
-                    id={`git-graph-go-back-${hash}`}
-                    variant="secondary"
-                    size="xs"
-                    disabled={goBackDisabled}
-                    title="Set the branch back to this commit and remove everything newer. You see what changes first."
-                    className={cn(
-                      "absolute top-1/2 right-2 -translate-y-1/2 opacity-0 shadow-md group-hover:opacity-100 focus-visible:opacity-100",
-                      pressed && "opacity-100",
-                    )}
-                    onClick={() => onGoBack(commit)}
-                  >
-                    <History id={`git-graph-go-back-icon-${hash}`} className="size-3.5" />
-                    <span id={`git-graph-go-back-label-${hash}`}>Go back here</span>
-                  </Button>
-                )}
-              </div>
-            );
-          })
-        )}
+                  </div>
+                  {isHead ? null : (
+                    <Button
+                      id={`git-graph-go-back-${hash}`}
+                      variant="secondary"
+                      size="xs"
+                      disabled={goBackDisabled}
+                      title="Set the branch back to this commit and remove everything newer. You see what changes first."
+                      className={cn(
+                        "absolute top-1/2 right-2 z-20 -translate-y-1/2 opacity-0 shadow-md group-hover:opacity-100 focus-visible:opacity-100",
+                        pressed && "opacity-100",
+                      )}
+                      onClick={() => onGoBack(commit)}
+                    >
+                      <History id={`git-graph-go-back-icon-${hash}`} className="size-3.5" />
+                      <span id={`git-graph-go-back-label-${hash}`}>Go back here</span>
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+            <svg
+              id="git-graph-lanes"
+              width={laneWidth}
+              height={Math.max(0, end - start) * GRAPH_ROW_HEIGHT}
+              className="pointer-events-none absolute left-0 z-10"
+              style={{ top: start * GRAPH_ROW_HEIGHT }}
+              overflow="hidden"
+              aria-hidden="true"
+            >
+              <g id="git-graph-lane-shift" transform={`translate(0 ${-start * GRAPH_ROW_HEIGHT})`}>
+                {visibleEdges.map((edge) => {
+                  const bright = !spine || edgeOnSpine(edge, spine);
+                  return (
+                    <path
+                      id={`git-graph-edge-${edge.fromHash}-${edge.toHash}-${edge.fromColumn}-${edge.toColumn}`}
+                      key={`${edge.fromHash}-${edge.toHash}-${edge.fromColumn}-${edge.toColumn}`}
+                      d={edgePath(edge, rows.length)}
+                      fill="none"
+                      stroke={laneColor(edge.color)}
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeOpacity={bright ? 1 : 0.18}
+                    />
+                  );
+                })}
+                {Array.from({ length: Math.max(0, end - start) }, (_, offset) => {
+                  const index = start + offset;
+                  const row = rows[index];
+                  const hash = row.commit.hash;
+                  const isHead = graph?.head === hash;
+                  const bright = !spine || spine.has(hash);
+                  return (
+                    <circle
+                      id={`git-graph-node-${hash}`}
+                      key={hash}
+                      cx={columnX(row.column)}
+                      cy={index * GRAPH_ROW_HEIGHT + GRAPH_ROW_HEIGHT / 2}
+                      r={isHead ? 5 : 3.5}
+                      fill={laneColor(row.color)}
+                      fillOpacity={bright ? 1 : 0.18}
+                      stroke={isHead ? "#fafafa" : "#09090b"}
+                      strokeWidth={isHead ? 2 : 1}
+                      strokeOpacity={bright ? 1 : 0.18}
+                    />
+                  );
+                })}
+              </g>
+            </svg>
+          </div>
+        ) : null}
       </div>
     </div>
   );

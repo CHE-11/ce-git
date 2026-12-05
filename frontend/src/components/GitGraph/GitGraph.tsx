@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { GraphCommit, RepoGraph } from "../../../../types/git";
 import { repoGraph } from "../../lib/git-client";
 import { GRAPH_COLUMN_WIDTH, GRAPH_GUTTER, graphColumnCount, layoutGraph } from "../../lib/git-graph";
@@ -6,7 +6,7 @@ import { useResizableWidth } from "../../lib/use-resizable-width";
 import { PaneResizer } from "../PaneResizer";
 import { CommitContextMenu, type CommitActionKind, type CommitActionRequest } from "./CommitContextMenu";
 import { GitGraphDetails } from "./GitGraphDetails";
-import { GitGraphTree } from "./GitGraphTree";
+import { GitGraphTree, type GraphFocus } from "./GitGraphTree";
 
 const PAGE = 150;
 
@@ -59,6 +59,8 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
   const [request, setRequest] = useState<CommitActionRequest | null>(null);
   const [dropping, setDropping] = useState<string[] | null>(null);
   const [loadedPath, setLoadedPath] = useState(path);
+  const [focus, setFocus] = useState<GraphFocus | null>(null);
+  const focusNonce = useRef(0);
 
   if (loadedPath !== path) {
     setLoadedPath(path);
@@ -70,6 +72,7 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
     setMenu(null);
     setRequest(null);
     setDropping(null);
+    setFocus(null);
   }
 
   const requestAction = (hash: string, kind: CommitActionKind) => {
@@ -98,19 +101,61 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
     };
   }, [path, limit, refreshToken]);
 
-  const rows = useMemo(() => layoutGraph(graph?.commits ?? []), [graph]);
+  const layout = useMemo(() => layoutGraph(graph?.commits ?? []), [graph]);
+  const rows = layout.rows;
   const droppingSet = useMemo(() => new Set(dropping ?? []), [dropping]);
   const needle = query.trim().toLowerCase();
-  const visible = useMemo(() => (needle ? rows.filter((row) => matches(row.commit, needle)) : rows), [rows, needle]);
-  const columns = graphColumnCount(rows);
+  const matchIndexes = useMemo(() => {
+    if (!needle) return [];
+    const indexes: number[] = [];
+    rows.forEach((row, index) => {
+      if (matches(row.commit, needle)) indexes.push(index);
+    });
+    return indexes;
+  }, [rows, needle]);
+  const matchHashes = useMemo(() => (needle ? new Set(matchIndexes.map((index) => rows[index].commit.hash)) : null), [matchIndexes, rows, needle]);
+  const columns = graphColumnCount(rows, layout.edges);
   const laneWidth = GRAPH_GUTTER * 2 + columns * GRAPH_COLUMN_WIDTH;
+
+  const jumpToMatch = (cursor: number) => {
+    if (matchIndexes.length === 0) return;
+    const next = (cursor + matchIndexes.length) % matchIndexes.length;
+    const index = matchIndexes[next];
+    focusNonce.current += 1;
+    setSelectedHash(rows[index].commit.hash);
+    setFocus({ index, nonce: focusNonce.current });
+  };
+
   const selected =
     rows.find((row) => row.commit.hash === selectedHash)?.commit ??
     rows.find((row) => row.commit.hash === graph?.head)?.commit ??
     rows[0]?.commit ??
     null;
+
+  const onQueryKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (matchIndexes.length === 0) return;
+    event.preventDefault();
+    const anchor = rows.findIndex((row) => row.commit.hash === selected?.hash);
+    const down = event.key === "ArrowDown";
+    let target = -1;
+    if (down) {
+      target = matchIndexes.findIndex((index) => index > anchor);
+      if (target === -1) target = 0;
+    } else {
+      for (let index = matchIndexes.length - 1; index >= 0; index -= 1) {
+        if (matchIndexes[index] < anchor) {
+          target = index;
+          break;
+        }
+      }
+      if (target === -1) target = matchIndexes.length - 1;
+    }
+    jumpToMatch(target);
+  };
+
   const total = graph?.commits.length ?? 0;
-  const countLabel = !graph ? "" : needle ? `${visible.length} of ${total}` : graph.truncated ? `${total}+ commits` : `${total} ${total === 1 ? "commit" : "commits"}`;
+  const countLabel = !graph ? "" : needle ? `${matchIndexes.length} of ${total}` : graph.truncated ? `${total}+ commits` : `${total} ${total === 1 ? "commit" : "commits"}`;
 
   return (
     <section id="git-graph" className="flex min-h-0 min-w-0 flex-1">
@@ -118,13 +163,17 @@ export function GitGraph({ path, refreshToken, branch, changedCount, untrackedCo
         <GitGraphTree
           path={path}
           graph={graph}
-          visible={visible}
+          rows={rows}
+          edges={layout.edges}
           laneWidth={laneWidth}
           loading={loading}
           error={error}
           countLabel={countLabel}
           query={query}
           onQuery={setQuery}
+          onQueryKeyDown={onQueryKeyDown}
+          matchHashes={matchHashes}
+          focus={focus}
           selectedHash={selected?.hash ?? null}
           dropping={droppingSet}
           goBackDisabled={busy}

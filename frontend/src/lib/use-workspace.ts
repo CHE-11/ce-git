@@ -43,6 +43,7 @@ import {
   openInEditor as openFolderInEditor,
   openMergeInEditor as openMergeRequest,
   openInTerminal as openFolderInTerminal,
+  openSecurityScript as openSecurityScriptRequest,
   revealInExplorer as revealFolderInExplorer,
   patchAppSettings,
   revealChange as revealFile,
@@ -1136,6 +1137,22 @@ export function useWorkspace() {
     }
   };
 
+  const securityLaunching = useRef(false);
+  const openSecurityScript = async (path: string, scriptId: string) => {
+    if (securityLaunching.current) {
+      return;
+    }
+    securityLaunching.current = true;
+    setError(null);
+    try {
+      await openSecurityScriptRequest(path, scriptId);
+    } catch (caught) {
+      setError(messageOf(caught));
+    } finally {
+      securityLaunching.current = false;
+    }
+  };
+
   const removeRepo = async (path: string) => {
     if (trees.length === 0 || removedRef.current.some((item) => pathEquals(item, path))) {
       return;
@@ -2096,6 +2113,7 @@ export function useWorkspace() {
     hiddenItems,
     openInEditor,
     openInTerminal,
+    openSecurityScript,
     revealInExplorer,
     removeRepo,
     restoreRemoved,

@@ -232,6 +232,206 @@ fn accepted_terminal_command(command: Option<&str>) -> Result<bool, String> {
     }
 }
 
+#[cfg(any(test, windows))]
+struct SecurityScript {
+    id: &'static str,
+    file_name: &'static str,
+}
+
+#[cfg(any(test, windows))]
+const SECURITY_SCRIPTS: &[SecurityScript] = &[
+    SecurityScript {
+        id: "snyk-monitor",
+        file_name: "synk_continuous_monitor.ps1",
+    },
+    SecurityScript {
+        id: "snyk-test",
+        file_name: "snyk_dependency_test_all.ps1",
+    },
+    SecurityScript {
+        id: "snyk-fixes",
+        file_name: "snyk_dependcencies_with_fixes.ps1",
+    },
+    SecurityScript {
+        id: "snyk-code",
+        file_name: "snyk_code_test.ps1",
+    },
+    SecurityScript {
+        id: "snyk-auth",
+        file_name: "snyk_auth.ps1",
+    },
+    SecurityScript {
+        id: "pnpm-audit",
+        file_name: "pnpm_audit.ps1",
+    },
+    SecurityScript {
+        id: "pip-audit",
+        file_name: "pip_audit.ps1",
+    },
+    SecurityScript {
+        id: "dependabot",
+        file_name: "dependabot_get_all_vulnerabilities.ps1",
+    },
+    SecurityScript {
+        id: "cargo-deny-sources",
+        file_name: "cargo_deny_sources.ps1",
+    },
+    SecurityScript {
+        id: "cargo-deny-licenses",
+        file_name: "cargo_deny_licenses.ps1",
+    },
+    SecurityScript {
+        id: "cargo-deny-init",
+        file_name: "cargo_deny_init.ps1",
+    },
+    SecurityScript {
+        id: "cargo-deny-bans",
+        file_name: "cargo_deny_bans.ps1",
+    },
+    SecurityScript {
+        id: "cargo-deny-advisories",
+        file_name: "cargo_deny_advisories.ps1",
+    },
+    SecurityScript {
+        id: "cargo-audit-install",
+        file_name: "cargo_audit_install.ps1",
+    },
+    SecurityScript {
+        id: "cargo-audit",
+        file_name: "cargo_audit.ps1",
+    },
+];
+
+#[cfg(any(test, windows))]
+const SECURITY_SCRIPT_DIR: &str =
+    r"C:\Users\Connor\Documents\MEGA\Scripts_and_Portable Software\snyk";
+
+#[cfg(any(test, windows))]
+fn security_script(id: &str) -> Option<&'static SecurityScript> {
+    SECURITY_SCRIPTS.iter().find(|script| script.id == id)
+}
+
+/// The scripts copy a command to the clipboard. The body of that here-string is the command.
+#[cfg(any(test, windows))]
+fn clipboard_script_body(text: &str) -> Result<String, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let trimmed = text.trim();
+    let Some(after_open) = trimmed.strip_prefix("@'") else {
+        return Err("Security script is not a clipboard command.".into());
+    };
+    let Some(after_open) = after_open
+        .strip_prefix("\r\n")
+        .or_else(|| after_open.strip_prefix("\n"))
+    else {
+        return Err("Security script is not a clipboard command.".into());
+    };
+    let Some(body) = after_open.strip_suffix("'@ | Set-Clipboard") else {
+        return Err("Security script is not a clipboard command.".into());
+    };
+    let Some(body) = body
+        .strip_suffix("\r\n")
+        .or_else(|| body.strip_suffix("\n"))
+    else {
+        return Err("Security script is not a clipboard command.".into());
+    };
+    if body.is_empty() || body.lines().any(|line| line.starts_with("'@")) {
+        return Err("Security script is not a clipboard command.".into());
+    }
+    Ok(body.to_string())
+}
+
+/// One line typed into the open terminal. A nested PowerShell keeps `exit` in the
+/// script from closing the terminal.
+#[cfg(any(test, windows))]
+pub(crate) fn security_file_command(script_file: &Path) -> String {
+    let script = powershell_single_quote(&script_file.to_string_lossy());
+    format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File {script}")
+}
+
+#[cfg(windows)]
+fn write_security_body(script_id: &str, body: &str) -> Result<PathBuf, String> {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    let dir = std::env::temp_dir().join("ce-git-security");
+    fs::create_dir_all(&dir)
+        .map_err(|error| format!("Could not save the security script: {error}"))?;
+    let cutoff = SystemTime::now().checked_sub(Duration::from_secs(24 * 60 * 60));
+    if let (Ok(entries), Some(cutoff)) = (fs::read_dir(&dir), cutoff) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("ps1") {
+                continue;
+            }
+            let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            if modified < cutoff {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let path = dir.join(format!("{script_id}-{stamp}.ps1"));
+    let mut bytes = Vec::with_capacity(body.len() + 5);
+    bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    bytes.extend_from_slice(body.as_bytes());
+    if !body.ends_with('\n') {
+        bytes.extend_from_slice(b"\r\n");
+    }
+    fs::write(&path, &bytes)
+        .map_err(|error| format!("Could not save the security script: {error}"))?;
+    Ok(path)
+}
+
+#[cfg(windows)]
+pub(crate) fn security_script_text(script_id: &str) -> Result<String, String> {
+    let Some(script) = security_script(script_id) else {
+        return Err("Unknown security script.".into());
+    };
+    let path = Path::new(SECURITY_SCRIPT_DIR).join(script.file_name);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(format!("Security script is missing: {}", path.display()));
+        }
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    clipboard_script_body(&text).map_err(|_| {
+        format!(
+            "Security script is not a clipboard command: {}",
+            script.file_name
+        )
+    })
+}
+
+#[cfg(not(windows))]
+pub(crate) fn security_script_text(script_id: &str) -> Result<String, String> {
+    let _ = script_id;
+    Err("Security scripts run in PowerShell on Windows.".into())
+}
+
+#[cfg(windows)]
+pub(crate) fn security_terminal_line(repo: &Path, script_id: &str) -> Result<String, String> {
+    if !repo.exists() || !repo.is_dir() {
+        return Err(format!("Folder does not exist: {}", repo.display()));
+    }
+    let Some(script) = security_script(script_id) else {
+        return Err("Unknown security script.".into());
+    };
+    let body = security_script_text(script.id)?;
+    let temp = write_security_body(script.id, &body)?;
+    Ok(security_file_command(&temp))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn security_terminal_line(repo: &Path, script_id: &str) -> Result<String, String> {
+    let _ = (repo, script_id);
+    Err("Security scripts run in PowerShell on Windows.".into())
+}
+
 pub fn open_with_default(path: &Path) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("File does not exist: {}", path.display()));
@@ -404,8 +604,7 @@ fn encode_utf16le_base64(script: &str) -> String {
     base64_encode(&bytes)
 }
 
-#[cfg(any(test, windows))]
-fn base64_encode(data: &[u8]) -> String {
+pub(crate) fn base64_encode(data: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     let mut chunks = data.chunks_exact(3);
@@ -490,7 +689,7 @@ mod windows_shell {
 
     pub fn open_terminal(path: &Path, login: bool) -> Result<(), String> {
         if login {
-            return open_github_login(path);
+            return open_encoded_powershell(path, &super::github_login_powershell(path));
         }
         Command::new("wt.exe")
             .arg("-d")
@@ -510,13 +709,11 @@ mod windows_shell {
         Ok(())
     }
 
-    fn open_github_login(path: &Path) -> Result<(), String> {
+    pub(super) fn open_encoded_powershell(path: &Path, script: &str) -> Result<(), String> {
         // Windows Terminal splits on ';', and a quoted `-Command` loses its
         // quotes when Terminal rebuilds the command line, so PowerShell only
-        // runs the first word. `-EncodedCommand` is one token. The script
-        // also reloads PATH; this process still has the PATH from startup,
-        // which misses GitHub CLI installed after that.
-        let encoded = super::encode_utf16le_base64(&super::github_login_powershell(path));
+        // runs the first word. `-EncodedCommand` is one token.
+        let encoded = super::encode_utf16le_base64(script);
         let launch = [
             "-NoProfile",
             "-NoExit",
@@ -540,7 +737,7 @@ mod windows_shell {
         {
             return Ok(());
         }
-        // A window-subsystem app has no console. A new console keeps `gh auth login` interactive.
+        // A window-subsystem app has no console. A new console keeps the script interactive.
         Command::new("powershell.exe")
             .args(launch)
             .current_dir(path)
@@ -693,9 +890,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        DirKind, GITHUB_LOGIN_APPLESCRIPT, accepted_terminal_command, child_directory,
-        display_path, encode_utf16le_base64, github_login_powershell, is_strict_child,
-        list_directory, search_directory, unix_github_login_shell,
+        DirKind, GITHUB_LOGIN_APPLESCRIPT, SECURITY_SCRIPT_DIR, SECURITY_SCRIPTS,
+        accepted_terminal_command, child_directory, clipboard_script_body, display_path,
+        encode_utf16le_base64, github_login_powershell, is_strict_child, list_directory,
+        search_directory, security_file_command, security_script, unix_github_login_shell,
     };
 
     fn scratch(name: &str) -> PathBuf {
@@ -866,6 +1064,70 @@ mod tests {
             shell,
             "cd '/home/a b/o'\\''brien' && gh auth login; exec \"${SHELL:-sh}\""
         );
+    }
+
+    #[test]
+    fn clipboard_script_body_reads_a_wrapper() {
+        let script = "\u{feff}@'\r\nsnyk code test\r\n'@ | Set-Clipboard\r\n";
+        assert_eq!(clipboard_script_body(script).unwrap(), "snyk code test");
+    }
+
+    #[test]
+    fn clipboard_script_body_keeps_a_long_command() {
+        let row = "Write-Output 'dependency row'";
+        let body = format!("{row}\r\n").repeat(400);
+        let script = format!("@'\r\n{body}'@ | Set-Clipboard");
+        let extracted = clipboard_script_body(&script).unwrap();
+        let expected = format!("{row}\r\n").repeat(399) + row;
+        assert_eq!(extracted, expected);
+        assert!(extracted.len() > 8_000);
+    }
+
+    #[test]
+    fn clipboard_script_body_rejects_a_missing_closer() {
+        assert!(clipboard_script_body("@'\r\nsnyk test\r\n").is_err());
+    }
+
+    #[test]
+    fn clipboard_script_body_rejects_other_text() {
+        assert!(clipboard_script_body("Write-Output 'hi'\r\n").is_err());
+        assert!(clipboard_script_body("@'\r\n'@ | Set-Clipboard\r\n").is_err());
+        let nested = "@'\r\nfirst\r\n'@ | Set-Clipboard\r\nsecond\r\n'@ | Set-Clipboard\r\n";
+        assert!(clipboard_script_body(nested).is_err());
+    }
+
+    #[test]
+    fn security_script_ids_are_a_fixed_list() {
+        assert!(security_script("snyk-code").is_some());
+        assert!(security_script("cargo-audit").is_some());
+        assert!(security_script("snyk-code; calc").is_none());
+        assert!(security_script("../pnpm_audit").is_none());
+        assert_eq!(SECURITY_SCRIPTS.len(), 15);
+    }
+
+    #[test]
+    fn security_file_command_quotes_the_script_path() {
+        let command = security_file_command(Path::new(r"C:\Temp\ce-git-security\O'Brien.ps1"));
+        assert_eq!(
+            command,
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\\Temp\\ce-git-security\\O''Brien.ps1'"
+        );
+    }
+
+    #[test]
+    fn installed_security_scripts_are_clipboard_commands() {
+        let dir = Path::new(SECURITY_SCRIPT_DIR);
+        if !dir.is_dir() {
+            return;
+        }
+        for script in SECURITY_SCRIPTS {
+            let path = dir.join(script.file_name);
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let body = clipboard_script_body(&text)
+                .unwrap_or_else(|error| panic!("{}: {error}", script.file_name));
+            assert!(!body.trim().is_empty(), "{}", script.file_name);
+        }
     }
 
     #[test]

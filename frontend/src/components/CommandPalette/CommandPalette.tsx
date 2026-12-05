@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { cn } from "../lib/cn";
+import { cn } from "../../lib/cn";
 
 export type CommandGroup = "Workspace" | "Git" | "Settings" | "Active repo" | "AI";
 

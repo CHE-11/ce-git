@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { cn } from "../lib/cn";
-import { readDiffLayout, storeDiffLayout, type DiffLayout } from "../lib/diff-layout";
-import { splitRows, type SplitRow, type SplitSide } from "../lib/split-diff";
+import { cn } from "../../lib/cn";
+import { readDiffLayout, storeDiffLayout, type DiffLayout } from "../../lib/diff-layout";
+import { splitRows, type SplitRow, type SplitSide } from "../../lib/split-diff";
 
 type DiffViewProps = {
   patch: string;

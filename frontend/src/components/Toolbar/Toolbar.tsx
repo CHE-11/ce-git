@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Activity, ArrowDownToLine, ArrowUpToLine, ChevronDown, FolderGit2, FolderPlus, FolderRoot, Loader2, SquareCode, PlusSquare, RefreshCw, Search, Settings, Sparkles, Command } from "lucide-react";
-import type { AiPrompts } from "../../../types/git";
-import { cn } from "../lib/cn";
-import { Button } from "./Button";
+import type { AiPrompts } from "../../../../types/git";
+import { cn } from "../../lib/cn";
+import { Button } from "../Button";
 
 type ToolbarProps = {
   rootPaths: string[];

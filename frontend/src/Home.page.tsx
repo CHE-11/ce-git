@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { CommandPalette, type CommandItem } from "./components/CommandPalette";
 import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
 import { AdvancedSearchDialog } from "./components/Dialogs/AdvancedSearchDialog";
 import { AiCommitDialog } from "./components/Dialogs/AiCommitDialog";
@@ -12,18 +11,16 @@ import { CreateGistDialog } from "./components/Dialogs/CreateGistDialog";
 import { CreatePullRequestDialog } from "./components/Dialogs/CreatePullRequestDialog";
 import { CreateRepoDialog } from "./components/Dialogs/CreateRepoDialog";
 import { DirtyWorkDialog } from "./components/Dialogs/DirtyWorkDialog";
-import { ActivityLog } from "./components/ActivityLog";
 import { InternetDownBar } from "./components/InternetDownBar";
 import { GitPullConfirmationDialog } from "./components/Dialogs/GitPullConfirmationDialog";
 import { GitPushConfirmationDialog } from "./components/Dialogs/GitPushConfirmationDialog";
 import { RestoreDialog } from "./components/Dialogs/RestoreDialog";
 import { FileExplorer } from "./components/FileExplorer/FileExplorer";
 import { RepoDetail } from "./components/RepoDetails/RepoDetail";
-import { SecurityPanel } from "./components/SecurityPanel";
-import { SecurityTerminal } from "./components/SecurityTerminal";
+import { SecurityPanel } from "./components/Security/SecurityPanel";
+import { SecurityTerminal } from "./components/Security/SecurityTerminal";
 import { RepoTree } from "./components/RepoTree/RepoTree";
-import { StatusBar } from "./components/StatusBar";
-import { Toolbar } from "./components/Toolbar";
+
 import { useDevFeedback } from "./lib/dev-feedback";
 import { fileOpenMode, openInLabel, editorById } from "./lib/editors";
 import { withDefaultPrompts } from "./lib/commit-prompts";
@@ -31,6 +28,10 @@ import { pullRequestAvailability } from "./lib/pull-requests";
 import { useAppUpdate } from "./lib/use-app-update";
 import { useWorkspace } from "./lib/use-workspace";
 import { pathEquals, type RepoTreeFilter } from "./lib/tree";
+import { ActivityLog } from "./components/ActivityPanel/ActivityLog";
+import { CommandItem, CommandPalette } from "./components/CommandPalette/CommandPalette";
+import { StatusBar } from "./components/StatusBar/StatusBar";
+import { Toolbar } from "./components/Toolbar/Toolbar";
 
 export function HomePage() {
   const workspace = useWorkspace();
@@ -47,6 +48,7 @@ export function HomePage() {
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [securityPlanToken, setSecurityPlanToken] = useState(0);
   const [terminalReady, setTerminalReady] = useState(false);
   const [prsOpen, setPrsOpen] = useState(false);
   const [prFocus, setPrFocus] = useState<{ number: number | null; nonce: number }>({ number: null, nonce: 0 });
@@ -551,6 +553,7 @@ export function HomePage() {
             <SecurityPanel
               repoPath={workspace.activePath}
               ready={terminalReady}
+              planToken={securityPlanToken}
               onClose={() => {
                 setTerminalReady(false);
                 setSecurityOpen(false);
@@ -734,6 +737,7 @@ export function HomePage() {
           onClose={() => setSettingsTab(null)}
           onSaved={(settings) => {
             void workspace.applyAppSettings(settings);
+            setSecurityPlanToken((token) => token + 1);
           }}
           onAiSaved={() => void workspace.refreshAi()}
           onCheckForUpdates={() => void updates.checkForUpdate()}

@@ -57,7 +57,7 @@ import { withDefaultPrompts } from "./commit-prompts";
 import { baseName, collectRepos, containingRoot, findTreeNode, hiddenTreeItems, hideIgnoredFolders, hideRemovedRepos, messageOf, normalizePath, pathEquals, pathIsInside, pickedFolderPath } from "./tree";
 import { applyUserThemeCss, publishAppearance } from "./appearance";
 import { publishDefaultEditor, publishMenuEditors, readDefaultEditor, readMenuEditors, type EditorId } from "./editors";
-import { publishToolbarLabels, readToolbarLabels } from "./toolbar-labels";
+import { publishToolbarLabels, readToolbarLabels } from "../components/Toolbar/toolbar-labels";
 import { publishTreeStyle, readTreeStyle, type TreeStyle } from "./tree-style";
 import { clampZoom, publishZoom, readZoom, ZOOM_EVENT } from "./zoom";
 

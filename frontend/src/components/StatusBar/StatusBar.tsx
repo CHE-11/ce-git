@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Minus, Plus } from "lucide-react";
-import { appVersion } from "../lib/git-client";
-import { useFontZoom } from "../lib/zoom";
-import { baseName } from "../lib/tree";
+import { appVersion } from "../../lib/git-client";
+import { useFontZoom } from "../../lib/zoom";
+import { baseName } from "../../lib/tree";
 
 type StatusBarProps = {
   rootPaths: string[];

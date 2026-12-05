@@ -11,11 +11,11 @@ import { Button } from "../Button";
 import { ChangedFiles, type ChangeFileHandlers } from "./ChangedFiles/ChangedFiles";
 import { CommitBox } from "./CommitBox";
 import { PublishDialog } from "../Dialogs/PublishDialog";
-import { DiffView } from "../DiffView";
+import { DiffView } from "./DiffView";
 import { StashFileCompare } from "./ChangedFiles/StashFileCompare";
 import { GitGraph } from "../GitGraph/GitGraph";
 import { PullRequests } from "../PullRequests/PullRequests";
-import { UndoBanner } from "../UndoBanner";
+import { UndoBanner } from "../Toolbar/UndoBanner";
 
 function CommitCountBadge({ id, count, tone }: { id: string; count: number; tone: "pull" | "push" }) {
   if (count <= 0) {

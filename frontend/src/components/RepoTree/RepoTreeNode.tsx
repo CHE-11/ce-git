@@ -225,11 +225,11 @@ export function RepoTreeNode({
                 >
                   {status.branch}
                 </button>
-                {status.branchCount > 0 ? (
+                {status.branchCount > 1 ? (
                   <span
                     id={domId("tree-branch-count", node.path)}
                     className="tabular-nums text-zinc-500"
-                    title={`${status.branchCount} local branch${status.branchCount === 1 ? "" : "es"}`}
+                    title={`${status.branchCount} local branches`}
                   >
                     {status.branchCount}
                   </span>

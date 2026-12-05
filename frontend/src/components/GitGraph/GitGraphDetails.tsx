@@ -10,7 +10,7 @@ import { domId } from "../../lib/tree";
 import { useResizableWidth } from "../../lib/use-resizable-width";
 import { Button } from "../Button";
 import { ActionConfirmDialog } from "../Dialogs/ActionConfirmDialog";
-import { DiffView } from "../DiffView";
+import { DiffView } from "../RepoDetails/DiffView";
 import { PaneResizer } from "../PaneResizer";
 import type { CommitActionRequest } from "./CommitContextMenu";
 import { GoBackDialog, type GoBackChoice } from "./GoBackDialog";

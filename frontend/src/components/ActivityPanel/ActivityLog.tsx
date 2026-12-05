@@ -6,10 +6,11 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ChevronDown } from "lucide-react";
-import type { BatchProgress } from "../../../types/git";
-import { batchStatusLabel } from "../lib/batch-status";
-import { cn } from "../lib/cn";
-import { Button } from "./Button";
+import { BatchProgress } from "../../../../types/git";
+import { batchStatusLabel } from "../../lib/batch-status";
+import { cn } from "../../lib/cn";
+import { Button } from "../Button";
+
 
 const COLLAPSED_KEY = "ce-git.activity-collapsed";
 const HEIGHT_KEY = "ce-git.activity-height";

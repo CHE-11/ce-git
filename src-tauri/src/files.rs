@@ -232,87 +232,73 @@ fn accepted_terminal_command(command: Option<&str>) -> Result<bool, String> {
     }
 }
 
-#[cfg(any(test, windows))]
 struct SecurityScript {
     id: &'static str,
+    label: &'static str,
     file_name: &'static str,
 }
 
-#[cfg(any(test, windows))]
 const SECURITY_SCRIPTS: &[SecurityScript] = &[
     SecurityScript {
         id: "snyk-monitor",
+        label: "Monitor",
         file_name: "synk_continuous_monitor.ps1",
     },
     SecurityScript {
-        id: "snyk-test",
-        file_name: "snyk_dependency_test_all.ps1",
-    },
-    SecurityScript {
         id: "snyk-fixes",
+        label: "Dependencies with fixes",
         file_name: "snyk_dependcencies_with_fixes.ps1",
     },
     SecurityScript {
-        id: "snyk-code",
-        file_name: "snyk_code_test.ps1",
-    },
-    SecurityScript {
-        id: "snyk-auth",
-        file_name: "snyk_auth.ps1",
-    },
-    SecurityScript {
-        id: "pnpm-audit",
-        file_name: "pnpm_audit.ps1",
-    },
-    SecurityScript {
-        id: "pip-audit",
-        file_name: "pip_audit.ps1",
-    },
-    SecurityScript {
         id: "dependabot",
+        label: "Dependabot alerts",
         file_name: "dependabot_get_all_vulnerabilities.ps1",
     },
     SecurityScript {
-        id: "cargo-deny-sources",
-        file_name: "cargo_deny_sources.ps1",
-    },
-    SecurityScript {
-        id: "cargo-deny-licenses",
-        file_name: "cargo_deny_licenses.ps1",
-    },
-    SecurityScript {
         id: "cargo-deny-init",
+        label: "Deny init",
         file_name: "cargo_deny_init.ps1",
     },
     SecurityScript {
-        id: "cargo-deny-bans",
-        file_name: "cargo_deny_bans.ps1",
-    },
-    SecurityScript {
-        id: "cargo-deny-advisories",
-        file_name: "cargo_deny_advisories.ps1",
-    },
-    SecurityScript {
         id: "cargo-audit-install",
+        label: "Install cargo-audit",
         file_name: "cargo_audit_install.ps1",
-    },
-    SecurityScript {
-        id: "cargo-audit",
-        file_name: "cargo_audit.ps1",
     },
 ];
 
-#[cfg(any(test, windows))]
-const SECURITY_SCRIPT_DIR: &str =
-    r"C:\Users\Connor\Documents\MEGA\Scripts_and_Portable Software\snyk";
+pub(crate) struct SecurityFolderAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub command: String,
+}
 
-#[cfg(any(test, windows))]
 fn security_script(id: &str) -> Option<&'static SecurityScript> {
     SECURITY_SCRIPTS.iter().find(|script| script.id == id)
 }
 
+pub(crate) fn is_security_script(id: &str) -> bool {
+    security_script(id).is_some()
+}
+
+/// Reads each remaining PowerShell wrapper. A missing file or a file that is not a clipboard command is skipped.
+pub(crate) fn security_folder_actions(dir: &Path) -> Vec<SecurityFolderAction> {
+    if dir.as_os_str().is_empty() || !dir.is_dir() {
+        return Vec::new();
+    }
+    SECURITY_SCRIPTS
+        .iter()
+        .filter_map(|script| {
+            let command = security_script_body(dir, script.id).ok()?;
+            Some(SecurityFolderAction {
+                id: script.id,
+                label: script.label,
+                command,
+            })
+        })
+        .collect()
+}
+
 /// The scripts copy a command to the clipboard. The body of that here-string is the command.
-#[cfg(any(test, windows))]
 fn clipboard_script_body(text: &str) -> Result<String, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let trimmed = text.trim();
@@ -386,12 +372,11 @@ fn write_security_body(script_id: &str, body: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[cfg(windows)]
-pub(crate) fn security_script_text(script_id: &str) -> Result<String, String> {
+pub(crate) fn security_script_body(dir: &Path, script_id: &str) -> Result<String, String> {
     let Some(script) = security_script(script_id) else {
         return Err("Unknown security script.".into());
     };
-    let path = Path::new(SECURITY_SCRIPT_DIR).join(script.file_name);
+    let path = dir.join(script.file_name);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -407,29 +392,25 @@ pub(crate) fn security_script_text(script_id: &str) -> Result<String, String> {
     })
 }
 
-#[cfg(not(windows))]
-pub(crate) fn security_script_text(script_id: &str) -> Result<String, String> {
-    let _ = script_id;
-    Err("Security scripts run in PowerShell on Windows.".into())
-}
-
-#[cfg(windows)]
-pub(crate) fn security_terminal_line(repo: &Path, script_id: &str) -> Result<String, String> {
+pub(crate) fn security_terminal_line(
+    repo: &Path,
+    script_dir: &Path,
+    script_id: &str,
+) -> Result<String, String> {
     if !repo.exists() || !repo.is_dir() {
         return Err(format!("Folder does not exist: {}", repo.display()));
     }
-    let Some(script) = security_script(script_id) else {
-        return Err("Unknown security script.".into());
-    };
-    let body = security_script_text(script.id)?;
-    let temp = write_security_body(script.id, &body)?;
-    Ok(security_file_command(&temp))
-}
-
-#[cfg(not(windows))]
-pub(crate) fn security_terminal_line(repo: &Path, script_id: &str) -> Result<String, String> {
-    let _ = (repo, script_id);
-    Err("Security scripts run in PowerShell on Windows.".into())
+    let body = security_script_body(script_dir, script_id)?;
+    #[cfg(windows)]
+    {
+        let temp = write_security_body(script_id, &body)?;
+        return Ok(security_file_command(&temp));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = body;
+        Err("Security scripts run in PowerShell on Windows.".into())
+    }
 }
 
 pub fn open_with_default(path: &Path) -> Result<(), String> {
@@ -891,10 +872,10 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        DirKind, GITHUB_LOGIN_APPLESCRIPT, SECURITY_SCRIPT_DIR, SECURITY_SCRIPTS,
-        accepted_terminal_command, child_directory, clipboard_script_body, display_path,
-        encode_utf16le_base64, github_login_powershell, is_strict_child, list_directory,
-        search_directory, security_file_command, security_script, unix_github_login_shell,
+        DirKind, GITHUB_LOGIN_APPLESCRIPT, SECURITY_SCRIPTS, accepted_terminal_command,
+        child_directory, clipboard_script_body, display_path, encode_utf16le_base64,
+        github_login_powershell, is_strict_child, list_directory, search_directory,
+        security_file_command, security_script, unix_github_login_shell,
     };
 
     fn scratch(name: &str) -> PathBuf {
@@ -1099,11 +1080,14 @@ mod tests {
 
     #[test]
     fn security_script_ids_are_a_fixed_list() {
-        assert!(security_script("snyk-code").is_some());
-        assert!(security_script("cargo-audit").is_some());
+        assert!(security_script("snyk-monitor").is_some());
+        assert!(security_script("cargo-deny-init").is_some());
+        assert!(security_script("snyk-code").is_none());
+        assert!(security_script("cargo-audit").is_none());
+        assert!(security_script("pnpm-audit").is_none());
         assert!(security_script("snyk-code; calc").is_none());
         assert!(security_script("../pnpm_audit").is_none());
-        assert_eq!(SECURITY_SCRIPTS.len(), 15);
+        assert_eq!(SECURITY_SCRIPTS.len(), 5);
     }
 
     #[test]
@@ -1117,7 +1101,7 @@ mod tests {
 
     #[test]
     fn installed_security_scripts_are_clipboard_commands() {
-        let dir = Path::new(SECURITY_SCRIPT_DIR);
+        let dir = Path::new(crate::security::LEGACY_SECURITY_SCRIPT_DIR);
         if !dir.is_dir() {
             return;
         }

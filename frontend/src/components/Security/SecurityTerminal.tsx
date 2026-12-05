@@ -3,8 +3,9 @@ import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef } from "react";
-import { closeSecurityTerminal, openSecurityTerminal, resizeSecurityTerminal, writeSecurityTerminal } from "../lib/git-client";
-import { messageOf } from "../lib/tree";
+import { closeSecurityTerminal, openSecurityTerminal, resizeSecurityTerminal, writeSecurityTerminal } from "../../lib/git-client";
+import { terminalKeyAction } from "../../lib/terminal-keys";
+import { messageOf } from "../../lib/tree";
 
 type TerminalChunk = {
   generation: number;
@@ -71,6 +72,54 @@ function SecurityTerminalSession({ path, onReady, onError }: { path: string; onR
       }
       writeChunk(event.payload);
     });
+    const pasteClipboard = () => {
+      void navigator.clipboard
+        .readText()
+        .then((text) => {
+          if (!disposed && text) {
+            term.paste(text);
+          }
+        })
+        .catch((caught: unknown) => {
+          if (!disposed) {
+            onErrorRef.current(messageOf(caught));
+          }
+        });
+    };
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown") {
+        return true;
+      }
+      const action = terminalKeyAction({
+        ctrl: event.ctrlKey,
+        alt: event.altKey,
+        meta: event.metaKey,
+        shift: event.shiftKey,
+        code: event.code,
+        hasSelection: term.hasSelection(),
+      });
+      if (action === "copy") {
+        const selection = term.getSelection();
+        if (selection) {
+          void navigator.clipboard.writeText(selection).catch((caught: unknown) => {
+            if (!disposed) {
+              onErrorRef.current(messageOf(caught));
+            }
+          });
+        }
+        return false;
+      }
+      if (action === "paste") {
+        pasteClipboard();
+        return false;
+      }
+      return true;
+    });
+    const onContextMenu = (event: MouseEvent) => {
+      event.preventDefault();
+      pasteClipboard();
+    };
+    host.addEventListener("contextmenu", onContextMenu);
     const input = term.onData((data) => {
       if (!opened) {
         pendingInput.push(data);
@@ -119,6 +168,7 @@ function SecurityTerminalSession({ path, onReady, onError }: { path: string; onR
       opened = false;
       onReadyRef.current(false);
       observer.disconnect();
+      host.removeEventListener("contextmenu", onContextMenu);
       input.dispose();
       void unlistenPromise.then((unlisten) => unlisten());
       const closing = generation;
@@ -131,6 +181,9 @@ function SecurityTerminalSession({ path, onReady, onError }: { path: string; onR
 
   return (
     <section id="security-terminal" className="flex min-h-0 min-w-0 flex-1 flex-col bg-zinc-950">
+      <p id="security-terminal-hint" className="border-b border-zinc-800 px-3 py-1 text-[11px] text-zinc-500">
+        Ctrl+C copies a selection. Ctrl+V pastes.
+      </p>
       <div id="security-terminal-host" ref={hostRef} className="min-h-0 flex-1 overflow-hidden px-2 py-2" />
     </section>
   );

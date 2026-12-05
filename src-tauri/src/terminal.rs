@@ -228,9 +228,15 @@ pub fn close(generation: u64) {
     }
 }
 
-pub fn run_script(repo: &Path, script_id: &str) -> Result<(), String> {
+pub fn run_line(repo: &Path, line: &str) -> Result<(), String> {
     let repo = normalize_directory(repo)?;
-    let line = files::security_terminal_line(&repo, script_id)?;
+    if line.is_empty()
+        || line
+            .chars()
+            .any(|character| matches!(character, '\n' | '\r' | '\0'))
+    {
+        return Err("The security command is not a single line.".into());
+    }
     let mut state = lock();
     let session = state
         .session

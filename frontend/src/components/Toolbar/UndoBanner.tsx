@@ -1,6 +1,6 @@
 import { Undo2, X } from "lucide-react";
-import type { UndoSummary } from "../../../types/git";
-import { Button } from "./Button";
+import type { UndoSummary } from "../../../../types/git";
+import { Button } from "../Button";
 
 type UndoBannerProps = {
   undo: UndoSummary;

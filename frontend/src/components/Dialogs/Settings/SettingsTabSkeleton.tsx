@@ -3,7 +3,7 @@ import { COLOR_MODE_OPTIONS, THEMES } from "../../../lib/appearance";
 import { cn } from "../../../lib/cn";
 import { editorGroups } from "../../../lib/editors";
 
-type SettingsTabId = "app" | "git" | "ai" | "ignore";
+type SettingsTabId = "app" | "git" | "ai" | "ignore" | "security";
 
 const PROMPT_SLOTS = 3;
 
@@ -16,6 +16,9 @@ export function SettingsTabSkeleton({ tab }: { tab: SettingsTabId }) {
   }
   if (tab === "ignore") {
     return <IgnoreSkeleton />;
+  }
+  if (tab === "security") {
+    return <SecuritySkeleton />;
   }
   return <AppSkeleton />;
 }
@@ -298,6 +301,29 @@ function IgnoreSkeleton() {
         className="mt-1"
         textClassName="text-xs"
       />
+    </SkeletonPanel>
+  );
+}
+
+function SecuritySkeleton() {
+  return (
+    <SkeletonPanel id="settings-panel-security" labelledBy="settings-tab-security" className="mt-4 flex flex-col gap-4">
+      <TextSkeleton
+        id="settings-skeleton-security-intro"
+        text="Choose which dependency scanners appear for a repository. The panel runs the ones that match files in that repository."
+        textClassName="text-sm"
+      />
+      <Bone id="settings-skeleton-security-match" className="h-5 w-80" />
+      <div id="settings-skeleton-security-severity">
+        <LineBone id="settings-skeleton-security-severity-label" text="Severity" className="mb-1" textClassName="text-xs" width="w-16" />
+        <ControlSkeleton id="settings-skeleton-security-severity-input" />
+      </div>
+      <Bone id="settings-skeleton-security-scanners" className="h-40 w-full" />
+      <div id="settings-skeleton-security-scripts">
+        <LineBone id="settings-skeleton-security-scripts-label" text="Extra PowerShell scripts" className="mb-1" textClassName="text-xs" width="w-40" />
+        <ControlSkeleton id="settings-skeleton-security-scripts-input" />
+      </div>
+      <Bone id="settings-skeleton-security-commands" className="h-16 w-full" />
     </SkeletonPanel>
   );
 }

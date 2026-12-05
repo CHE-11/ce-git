@@ -40,6 +40,10 @@ import type {
   RepoGraph,
   RepoSearchResult,
   RepoStatus,
+  SecurityCatalogItem,
+  SecurityCommand,
+  SecurityPlan,
+  SecuritySeverity,
   StashEntry,
   StashFile,
   StashFileView,
@@ -133,6 +137,11 @@ export function patchAppSettings(patch: {
   removedRepos?: string[];
   lastOpenedRepo?: string;
   folderIgnore?: string;
+  securityDisabled?: string[];
+  securityMatchOnly?: boolean;
+  securitySeverity?: SecuritySeverity;
+  securityScriptDir?: string;
+  securityCommands?: SecurityCommand[];
 }) {
   return invoke<void>("patch_app_settings", { patch });
 }
@@ -270,6 +279,14 @@ export function openInTerminal(path: string, command?: "gh auth login") {
 
 export function openSecurityScript(path: string, scriptId: string) {
   return invoke<void>("open_security_script", { path, scriptId });
+}
+
+export function securityCatalog() {
+  return invoke<SecurityCatalogItem[]>("security_catalog");
+}
+
+export function securityPlan(path: string) {
+  return invoke<SecurityPlan>("security_plan", { path });
 }
 
 export function securityScriptText(scriptId: string) {

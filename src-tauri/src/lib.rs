@@ -5,6 +5,7 @@ mod dev_feedback;
 mod editor;
 mod files;
 mod git;
+mod security;
 mod terminal;
 mod update;
 
@@ -716,17 +717,53 @@ async fn security_terminal_close(generation: u64) {
 }
 
 #[tauri::command]
-async fn security_script_text(script_id: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || files::security_script_text(&script_id))
-        .await
-        .map_err(|error| error.to_string())?
+fn security_catalog() -> Vec<security::CatalogItem> {
+    security::catalog()
 }
 
 #[tauri::command]
-async fn open_security_script(path: String, script_id: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || terminal::run_script(Path::new(&path), &script_id))
-        .await
-        .map_err(|error| error.to_string())?
+async fn security_plan(
+    app: tauri::AppHandle,
+    path: String,
+) -> Result<security::SecurityPlan, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = app_settings::app_settings(&app)?;
+        security::plan(
+            Path::new(&path),
+            &security::SecurityPrefs::from_settings(&settings),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn security_script_text(app: tauri::AppHandle, script_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = app_settings::app_settings(&app)?;
+        files::security_script_body(Path::new(&settings.security_script_dir), &script_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn open_security_script(
+    app: tauri::AppHandle,
+    path: String,
+    script_id: String,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings = app_settings::app_settings(&app)?;
+        let line = security::terminal_line(
+            Path::new(&path),
+            &script_id,
+            &security::SecurityPrefs::from_settings(&settings),
+        )?;
+        terminal::run_line(Path::new(&path), &line)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -844,6 +881,8 @@ pub fn run() {
             security_terminal_write,
             security_terminal_resize,
             security_terminal_close,
+            security_catalog,
+            security_plan,
             security_script_text,
             open_security_script,
             reveal_in_explorer,

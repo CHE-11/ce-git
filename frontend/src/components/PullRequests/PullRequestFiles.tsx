@@ -3,7 +3,7 @@ import type { PullRequestFile } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { domId } from "../../lib/tree";
 import { useResizableWidth } from "../../lib/use-resizable-width";
-import { DiffView } from "../DiffView";
+import { DiffView } from "../RepoDetails/DiffView";
 import { PaneResizer } from "../PaneResizer";
 
 type PullRequestFilesProps = {

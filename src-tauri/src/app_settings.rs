@@ -125,6 +125,29 @@ pub struct AppSettings {
     pub thinking: String,
     pub prompts: Vec<String>,
     pub folder_ignore: String,
+    pub security_disabled: Vec<String>,
+    pub security_match_only: bool,
+    pub security_severity: String,
+    pub security_script_dir: String,
+    pub security_commands: Vec<SecurityCommand>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SecurityCommand {
+    pub id: String,
+    pub label: String,
+    pub command: String,
+}
+
+impl Default for SecurityCommand {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            command: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -138,6 +161,11 @@ pub struct AppSettingsPatch {
     pub removed_repos: Option<Vec<String>>,
     pub last_opened_repo: Option<String>,
     pub folder_ignore: Option<String>,
+    pub security_disabled: Option<Vec<String>>,
+    pub security_match_only: Option<bool>,
+    pub security_severity: Option<String>,
+    pub security_script_dir: Option<String>,
+    pub security_commands: Option<Vec<SecurityCommand>>,
 }
 
 impl Default for AppSettingsPatch {
@@ -151,6 +179,11 @@ impl Default for AppSettingsPatch {
             removed_repos: None,
             last_opened_repo: None,
             folder_ignore: None,
+            security_disabled: None,
+            security_match_only: None,
+            security_severity: None,
+            security_script_dir: None,
+            security_commands: None,
         }
     }
 }
@@ -178,6 +211,16 @@ struct PortableFile {
     thinking: String,
     prompts: Vec<String>,
     folder_ignore: String,
+    security_disabled: Vec<String>,
+    #[serde(default = "default_security_match_only")]
+    security_match_only: bool,
+    security_severity: String,
+    security_script_dir: String,
+    security_commands: Vec<SecurityCommand>,
+}
+
+fn default_security_match_only() -> bool {
+    true
 }
 
 impl Default for PortableFile {
@@ -203,6 +246,11 @@ impl Default for PortableFile {
             thinking: DEFAULT_THINKING.to_string(),
             prompts: vec![String::new(); 3],
             folder_ignore: String::new(),
+            security_disabled: Vec::new(),
+            security_match_only: true,
+            security_severity: "low".to_string(),
+            security_script_dir: String::new(),
+            security_commands: Vec::new(),
         }
     }
 }
@@ -344,8 +392,18 @@ pub fn save_app_settings(
     })
 }
 
-pub fn patch_app_settings(app: &AppHandle, patch: AppSettingsPatch) -> Result<(), String> {
+pub fn patch_app_settings(app: &AppHandle, mut patch: AppSettingsPatch) -> Result<(), String> {
     with_settings_lock(|| {
+        let security_disabled = patch.security_disabled.take();
+        let security_match_only = patch.security_match_only.take();
+        let security_severity = patch.security_severity.take();
+        let security_script_dir = patch.security_script_dir.take();
+        let security_commands = patch.security_commands.take();
+        let update_security = security_disabled.is_some()
+            || security_match_only.is_some()
+            || security_severity.is_some()
+            || security_script_dir.is_some()
+            || security_commands.is_some();
         let folder = read_pointer(app)?;
         if folder.is_empty() {
             if patch.root_paths.is_some()
@@ -358,6 +416,19 @@ pub fn patch_app_settings(app: &AppHandle, patch: AppSettingsPatch) -> Result<()
                     patch.removed_repos,
                     patch.last_opened_repo,
                 )?;
+            }
+            if update_security {
+                let mut file = read_local(app)?;
+                apply_security_patch(
+                    &mut file,
+                    security_disabled,
+                    security_match_only,
+                    security_severity,
+                    security_script_dir,
+                    security_commands,
+                );
+                file.normalize_in_place();
+                write_local_security(app, &file)?;
             }
             if let Some(pattern) = patch.folder_ignore {
                 write_local_folder_ignore(app, &pattern)?;
@@ -392,6 +463,17 @@ pub fn patch_app_settings(app: &AppHandle, patch: AppSettingsPatch) -> Result<()
         }
         if let Some(pattern) = patch.folder_ignore {
             file.folder_ignore = normalize_folder_ignore(&pattern)?;
+        }
+        if update_security {
+            apply_security_patch(
+                &mut file,
+                security_disabled,
+                security_match_only,
+                security_severity,
+                security_script_dir,
+                security_commands,
+            );
+            file.normalize_in_place();
         }
         write_portable_file(&path, &file)
     })
@@ -563,6 +645,11 @@ fn view_of(loaded: &Loaded) -> AppSettings {
         thinking: file.thinking.clone(),
         prompts: file.prompts.clone(),
         folder_ignore: file.folder_ignore.clone(),
+        security_disabled: file.security_disabled.clone(),
+        security_match_only: file.security_match_only,
+        security_severity: file.security_severity.clone(),
+        security_script_dir: file.security_script_dir.clone(),
+        security_commands: file.security_commands.clone(),
     }
 }
 
@@ -589,6 +676,19 @@ fn read_local(app: &AppHandle) -> Result<PortableFile, String> {
             .map(|key| json_string(ai.get(key)).unwrap_or_default())
             .to_vec(),
         folder_ignore: json_string(settings.get("folderIgnore")).unwrap_or_default(),
+        security_disabled: string_list(settings.get("securityDisabled")),
+        security_match_only: match settings.get("securityMatchOnly") {
+            Some(JsonValue::Bool(value)) => value,
+            _ => true,
+        },
+        security_severity: json_string(settings.get("securitySeverity"))
+            .unwrap_or_else(|| "low".to_string()),
+        security_script_dir: match settings.get("securityScriptDir") {
+            None => crate::security::LEGACY_SECURITY_SCRIPT_DIR.to_string(),
+            Some(JsonValue::String(value)) => value,
+            Some(_) => String::new(),
+        },
+        security_commands: security_commands_from(settings.get("securityCommands")),
         ..PortableFile::default()
     };
     file.normalize_in_place();
@@ -617,6 +717,43 @@ fn write_local_folder_ignore(app: &AppHandle, value: &str) -> Result<(), String>
         .map_err(|error| error.to_string())?;
     write_folder_ignore_value(&store, &normalize_folder_ignore(value)?);
     store.save().map_err(|error| error.to_string())
+}
+
+fn write_local_security(app: &AppHandle, file: &PortableFile) -> Result<(), String> {
+    let store = app
+        .store(POINTER_STORE)
+        .map_err(|error| error.to_string())?;
+    store.set("securityDisabled", json!(file.security_disabled));
+    store.set("securityMatchOnly", json!(file.security_match_only));
+    store.set("securitySeverity", json!(file.security_severity));
+    store.set("securityScriptDir", json!(file.security_script_dir));
+    store.set("securityCommands", json!(file.security_commands));
+    store.save().map_err(|error| error.to_string())
+}
+
+fn apply_security_patch(
+    file: &mut PortableFile,
+    disabled: Option<Vec<String>>,
+    match_only: Option<bool>,
+    severity: Option<String>,
+    dir: Option<String>,
+    commands: Option<Vec<SecurityCommand>>,
+) {
+    if let Some(disabled) = disabled {
+        file.security_disabled = disabled;
+    }
+    if let Some(match_only) = match_only {
+        file.security_match_only = match_only;
+    }
+    if let Some(severity) = severity {
+        file.security_severity = severity;
+    }
+    if let Some(dir) = dir {
+        file.security_script_dir = dir;
+    }
+    if let Some(commands) = commands {
+        file.security_commands = commands;
+    }
 }
 
 fn write_folder_ignore_value(store: &tauri_plugin_store::Store<tauri::Wry>, value: &str) {
@@ -768,8 +905,107 @@ fn read_theme_css_file(folder: &str) -> Result<String, String> {
 fn read_portable_file(path: &Path) -> Result<PortableFile, String> {
     let bytes =
         fs::read(path).map_err(|error| format!("Couldn't read {}: {error}", path.display()))?;
-    serde_json::from_slice(&bytes)
-        .map_err(|error| format!("{} is not valid ce-git settings: {error}", path.display()))
+    let mut value: JsonValue = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} is not valid ce-git settings: {error}", path.display()))?;
+    let missing_script_dir = prepare_security_json(&mut value);
+    let mut file: PortableFile = serde_json::from_value(value)
+        .map_err(|error| format!("{} is not valid ce-git settings: {error}", path.display()))?;
+    if missing_script_dir {
+        file.security_script_dir = crate::security::LEGACY_SECURITY_SCRIPT_DIR.to_string();
+    }
+    Ok(file)
+}
+
+/// A bad security value is removed so the rest of the file still loads.
+/// Returns whether `securityScriptDir` was absent and should use the legacy folder.
+fn prepare_security_json(value: &mut JsonValue) -> bool {
+    let Some(object) = value.as_object_mut() else {
+        return false;
+    };
+    let missing_script_dir = !object.contains_key("securityScriptDir");
+    if object
+        .get("securitySeverity")
+        .is_some_and(|item| !item.is_string())
+    {
+        object.remove("securitySeverity");
+    }
+    if object
+        .get("securityMatchOnly")
+        .is_some_and(|item| item.as_bool().is_none())
+    {
+        object.remove("securityMatchOnly");
+    }
+    let disabled_ok = match object.get("securityDisabled") {
+        Some(item) => item
+            .as_array()
+            .is_some_and(|items| items.iter().all(|entry| entry.is_string())),
+        None => true,
+    };
+    if !disabled_ok {
+        object.remove("securityDisabled");
+    }
+    if object
+        .get("securityScriptDir")
+        .is_some_and(|item| !item.is_string())
+    {
+        object.insert(
+            "securityScriptDir".to_string(),
+            JsonValue::String(String::new()),
+        );
+    }
+    if let Some(commands) = object.get("securityCommands").cloned() {
+        match commands.as_array() {
+            Some(items) => {
+                let kept = items
+                    .iter()
+                    .filter_map(loose_command_json)
+                    .collect::<Vec<_>>();
+                object.insert("securityCommands".to_string(), JsonValue::Array(kept));
+            }
+            None => {
+                object.remove("securityCommands");
+            }
+        }
+    }
+    missing_script_dir
+}
+
+fn loose_command_json(item: &JsonValue) -> Option<JsonValue> {
+    let object = item.as_object()?;
+    Some(json!({
+        "id": object.get("id").and_then(|value| value.as_str()).unwrap_or(""),
+        "label": object.get("label").and_then(|value| value.as_str()).unwrap_or(""),
+        "command": object.get("command").and_then(|value| value.as_str()).unwrap_or(""),
+    }))
+}
+
+fn security_commands_from(value: Option<JsonValue>) -> Vec<SecurityCommand> {
+    let Some(items) = value.and_then(|value| value.as_array().cloned()) else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|item| {
+            let object = item.as_object()?.clone();
+            Some(SecurityCommand {
+                id: object
+                    .get("id")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                label: object
+                    .get("label")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                command: object
+                    .get("command")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            })
+        })
+        .collect()
 }
 
 fn write_portable_file(path: &Path, file: &PortableFile) -> Result<(), String> {
@@ -847,7 +1083,93 @@ impl PortableFile {
         self.thinking = normalize_thinking(&self.thinking);
         self.prompts = normalize_prompts(std::mem::take(&mut self.prompts));
         self.folder_ignore = tidy_folder_ignore(&self.folder_ignore);
+        self.security_disabled =
+            normalize_security_disabled(std::mem::take(&mut self.security_disabled));
+        self.security_severity = normalize_security_severity(&self.security_severity);
+        self.security_script_dir = normalize_security_script_dir(&self.security_script_dir);
+        self.security_commands =
+            normalize_security_commands(std::mem::take(&mut self.security_commands));
     }
+}
+
+fn normalize_security_disabled(ids: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::new();
+    for id in ids {
+        let id = id.trim();
+        if id.is_empty()
+            || !crate::security::known_scanner(id)
+            || kept.iter().any(|saved| saved == id)
+        {
+            continue;
+        }
+        kept.push(id.to_string());
+    }
+    kept
+}
+
+fn normalize_security_severity(value: &str) -> String {
+    match value.trim() {
+        "low" | "medium" | "high" | "critical" => value.trim().to_string(),
+        _ => "low".to_string(),
+    }
+}
+
+fn normalize_security_script_dir(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.len() > 1024 {
+        String::new()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn normalize_security_commands(commands: Vec<SecurityCommand>) -> Vec<SecurityCommand> {
+    const MAX_COMMANDS: usize = 20;
+    let mut kept = Vec::new();
+    for command in commands {
+        if kept.len() >= MAX_COMMANDS {
+            break;
+        }
+        let id = command.id.trim();
+        if !is_custom_command_id(id) || kept.iter().any(|saved: &SecurityCommand| saved.id == id) {
+            continue;
+        }
+        let label = command.label.trim();
+        let body = command.command.trim();
+        if label.is_empty() || label.chars().count() > 80 {
+            continue;
+        }
+        if body.is_empty()
+            || body.chars().count() > 2000
+            || body
+                .chars()
+                .any(|character| matches!(character, '\n' | '\r' | '\0'))
+        {
+            continue;
+        }
+        kept.push(SecurityCommand {
+            id: id.to_string(),
+            label: label.to_string(),
+            command: body.to_string(),
+        });
+    }
+    kept
+}
+
+fn is_custom_command_id(id: &str) -> bool {
+    let Some(rest) = id.strip_prefix("custom-") else {
+        return false;
+    };
+    let parts: Vec<&str> = rest.split('-').collect();
+    parts.len() == 5
+        && parts[0].len() == 8
+        && parts[1].len() == 4
+        && parts[2].len() == 4
+        && parts[3].len() == 4
+        && parts[4].len() == 12
+        && parts
+            .iter()
+            .all(|part| part.chars().all(|character| character.is_ascii_hexdigit()))
 }
 
 fn tidy_folder_ignore(value: &str) -> String {
@@ -1094,6 +1416,13 @@ mod tests {
         );
         assert_eq!(loaded.folder_ignore, "");
         assert_eq!(loaded.last_opened_repo, "");
+        assert!(loaded.security_match_only);
+        assert_eq!(loaded.security_severity, "low");
+        assert!(loaded.security_disabled.is_empty());
+        assert_eq!(
+            loaded.security_script_dir,
+            crate::security::LEGACY_SECURITY_SCRIPT_DIR
+        );
 
         let mut next = loaded;
         next.model = "gpt-test".into();
@@ -1128,6 +1457,10 @@ mod tests {
         );
         assert_eq!(saved.folder_ignore, "node_modules\n(^|[\\\\/])vendor$");
         assert_eq!(saved.last_opened_repo, r"\\server\share\repos\app");
+        assert_eq!(
+            saved.security_script_dir,
+            crate::security::LEGACY_SECURITY_SCRIPT_DIR
+        );
 
         let mut invalid = saved;
         invalid.theme = "nope".into();
@@ -1135,6 +1468,68 @@ mod tests {
         let normalized = invalid.normalize();
         assert_eq!(normalized.theme, "zinc");
         assert_eq!(normalized.color_mode, "dark");
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn security_script_dir_migrates_only_when_the_key_is_missing() {
+        let directory = std::env::temp_dir().join(format!(
+            "ce-git-security-settings-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("ce-git.json");
+        std::fs::write(&path, b"{}").unwrap();
+        let loaded = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(
+            loaded.security_script_dir,
+            crate::security::LEGACY_SECURITY_SCRIPT_DIR
+        );
+        assert!(loaded.security_match_only);
+        assert_eq!(loaded.security_severity, "low");
+
+        std::fs::write(&path, br#"{"securityScriptDir":""}"#).unwrap();
+        let cleared = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(cleared.security_script_dir, "");
+
+        std::fs::write(
+            &path,
+            br#"{"securityScriptDir":"D:\\scripts","securitySeverity":"nope","securityDisabled":["npm-audit","nope"],"securityMatchOnly":false}"#,
+        )
+        .unwrap();
+        let saved = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(saved.security_script_dir, r"D:\scripts");
+        assert_eq!(saved.security_severity, "low");
+        assert_eq!(saved.security_disabled, vec!["npm-audit".to_string()]);
+        assert!(!saved.security_match_only);
+        write_portable_file(&path, &saved).unwrap();
+        let again = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(again, saved);
+
+        std::fs::write(
+            &path,
+            br#"{"securityScriptDir":"D:\\scripts","securityCommands":[{"id":"nope","label":"A","command":"calc"},{"id":"custom-11111111-1111-1111-1111-111111111111","label":"Echo","command":"Write-Output hi"},{"id":"custom-22222222-2222-2222-2222-222222222222","label":"Bad","command":"a\nb"}]}"#,
+        )
+        .unwrap();
+        let commands = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(commands.security_commands.len(), 1);
+        assert_eq!(commands.security_commands[0].command, "Write-Output hi");
+
+        std::fs::write(
+            &path,
+            br#"{"securityScriptDir":null,"securitySeverity":1,"securityMatchOnly":"yes","securityDisabled":"npm","securityCommands":{}}"#,
+        )
+        .unwrap();
+        let loose = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(loose.security_script_dir, "");
+        assert_eq!(loose.security_severity, "low");
+        assert!(loose.security_match_only);
+        assert!(loose.security_disabled.is_empty());
+        assert!(loose.security_commands.is_empty());
 
         let _ = std::fs::remove_dir_all(&directory);
     }

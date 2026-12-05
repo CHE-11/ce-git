@@ -436,6 +436,39 @@ export interface AiCommitDraft {
   include: boolean;
 }
 
+export type SecuritySeverity = "low" | "medium" | "high" | "critical";
+
+export interface SecurityCommand {
+  id: string;
+  label: string;
+  command: string;
+}
+
+export interface SecurityCatalogItem {
+  id: string;
+  group: string;
+  label: string;
+  honorsSeverity: boolean;
+}
+
+export type SecurityActionKind = "builtin" | "script" | "custom";
+
+export interface SecurityAction {
+  id: string;
+  group: string;
+  label: string;
+  command: string;
+  matched: boolean;
+  kind: SecurityActionKind;
+}
+
+export interface SecurityPlan {
+  manifests: string[];
+  actions: SecurityAction[];
+  matchOnly: boolean;
+  severity: SecuritySeverity;
+}
+
 export interface AppSettings {
   settingsFolder: string;
   settingsFile: string;
@@ -468,6 +501,16 @@ export interface AppSettings {
   prompts: AiPrompts;
   /** One regular expression per line. Matching folders are hidden in the repository tree. */
   folderIgnore: string;
+  /** Built-in scanner ids that are turned off. An empty list leaves every scanner on. */
+  securityDisabled: string[];
+  /** Hide built-in scanners that do not match the selected repository. */
+  securityMatchOnly: boolean;
+  /** Severity passed to npm, pnpm, yarn, and Snyk. */
+  securitySeverity: SecuritySeverity;
+  /** Folder of extra PowerShell scripts. Empty hides that group. */
+  securityScriptDir: string;
+  /** Commands typed into the security terminal from the Custom group. */
+  securityCommands: SecurityCommand[];
 }
 
 export type GraphRefKind = "head" | "branch" | "remote" | "tag";

@@ -1,7 +1,7 @@
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AiPrompts, AppSettings, GitSettings, OpenAiModel, ThinkingMode } from "../../../../../types/git";
+import type { AiPrompts, AppSettings, GitSettings, OpenAiModel, SecurityCatalogItem, SecurityCommand, SecuritySeverity, ThinkingMode } from "../../../../../types/git";
 import {
   applyAppearance,
   normalizeColorMode,
@@ -24,6 +24,7 @@ import {
   listOpenAiModels,
   patchAppSettings,
   previewAppSettings,
+  securityCatalog,
   revealInExplorer,
   saveAiSettings,
   saveAppSettings,
@@ -31,7 +32,7 @@ import {
 } from "../../../lib/git-client";
 import { normalizeEditor, normalizeMenuEditors, readDefaultEditor, readMenuEditors, type EditorId } from "../../../lib/editors";
 import { folderIgnoreError, messageOf, pickedFolderPath } from "../../../lib/tree";
-import { readToolbarLabels } from "../../../lib/toolbar-labels";
+import { readToolbarLabels } from "../../Toolbar/toolbar-labels";
 import { readTreeStyle, treeStyleFrom, type TreeStyle } from "../../../lib/tree-style";
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, readZoom } from "../../../lib/zoom";
 import { Button } from "../../Button";
@@ -40,6 +41,7 @@ import { AISettingsTab } from "./AISettingsTab";
 import { AppSettingsTab } from "./AppSettingsTab";
 import { GitSettingsTab } from "./GitSettingsTab";
 import { IgnoreSettingsTab } from "./IgnoreSettingsTab";
+import { SecuritySettingsTab, securityCommandsError } from "./SecuritySettingsTab";
 import { SettingsTabSkeleton } from "./SettingsTabSkeleton";
 
 const SETTINGS_TABS = [
@@ -47,6 +49,7 @@ const SETTINGS_TABS = [
   { id: "git", label: "Git" },
   { id: "ai", label: "AI" },
   { id: "ignore", label: "Ignore" },
+  { id: "security", label: "Security" },
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number]["id"];
@@ -68,6 +71,11 @@ type SettingsSnapshot = {
   thinking: ThinkingMode;
   prompts: AiPrompts;
   folderIgnore: string;
+  securityDisabled: string[];
+  securityMatchOnly: boolean;
+  securitySeverity: SecuritySeverity;
+  securityScriptDir: string;
+  securityCommands: SecurityCommand[];
 };
 
 type AppSettingsDialogProps = {
@@ -140,6 +148,14 @@ export function SettingsDialog({
   const [loadingModels, setLoadingModels] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
 
+  const [securityMatchOnly, setSecurityMatchOnly] = useState(true);
+  const [securitySeverity, setSecuritySeverity] = useState<SecuritySeverity>("low");
+  const [securityDisabled, setSecurityDisabled] = useState<string[]>([]);
+  const [securityCatalogItems, setSecurityCatalogItems] = useState<SecurityCatalogItem[]>([]);
+  const [securityScriptDir, setSecurityScriptDir] = useState("");
+  const [securityCommands, setSecurityCommands] = useState<SecurityCommand[]>([]);
+  const [securityError, setSecurityError] = useState<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     void appExecutable()
@@ -183,7 +199,12 @@ export function SettingsDialog({
     let cancelled = false;
     void (async () => {
       const snapshot = openedSnapshot(openedAppearance.current.theme, openedAppearance.current.colorMode);
-      const [appResult, gitResult, aiResult] = await Promise.allSettled([appSettings(), gitSettings(), aiSettings()]);
+      const [appResult, gitResult, aiResult, catalogResult] = await Promise.allSettled([
+        appSettings(),
+        gitSettings(),
+        aiSettings(),
+        securityCatalog(),
+      ]);
       if (cancelled) {
         return;
       }
@@ -194,8 +215,20 @@ export function SettingsDialog({
         setWarning(settings.warning);
         setFolderIgnore(settings.folderIgnore ?? "");
         setPrompts(withDefaultPrompts(settings.prompts));
+        const nextSeverity = normalizeSecuritySeverity(settings.securitySeverity);
+        const nextCommands = settings.securityCommands ?? [];
+        setSecurityMatchOnly(settings.securityMatchOnly);
+        setSecuritySeverity(nextSeverity);
+        setSecurityDisabled(settings.securityDisabled ?? []);
+        setSecurityScriptDir(settings.securityScriptDir ?? "");
+        setSecurityCommands(nextCommands);
         snapshot.folder = settings.settingsFolder;
         snapshot.folderIgnore = settings.folderIgnore ?? "";
+        snapshot.securityDisabled = settings.securityDisabled ?? [];
+        snapshot.securityMatchOnly = settings.securityMatchOnly;
+        snapshot.securitySeverity = nextSeverity;
+        snapshot.securityScriptDir = settings.securityScriptDir ?? "";
+        snapshot.securityCommands = nextCommands;
         snapshot.prompts = withDefaultPrompts(settings.prompts);
         const appearance = settings.shared
           ? {
@@ -271,6 +304,12 @@ export function SettingsDialog({
         }
       } else {
         setAiError(messageOf(aiResult.reason));
+      }
+
+      if (catalogResult.status === "fulfilled") {
+        setSecurityCatalogItems(catalogResult.value);
+      } else {
+        setSecurityError(messageOf(catalogResult.reason));
       }
 
       if (!cancelled) {
@@ -427,6 +466,62 @@ export function SettingsDialog({
     } catch (caught) {
       setAppError(messageOf(caught));
       setSaving(false);
+    }
+  };
+
+  const saveSecurity = async () => {
+    const invalid = securityCommandsError(securityCommands);
+    if (invalid) {
+      setSecurityError(invalid);
+      return;
+    }
+    setSaving(true);
+    setSecurityError(null);
+    try {
+      await patchAppSettings({
+        securityDisabled,
+        securityMatchOnly,
+        securitySeverity,
+        securityScriptDir: securityScriptDir.trim(),
+        securityCommands: securityCommands.map((command) => ({
+          id: command.id,
+          label: command.label.trim(),
+          command: command.command.trim(),
+        })),
+      });
+      const saved = await appSettings();
+      onSaved(saved);
+      onClose();
+    } catch (caught) {
+      setSecurityError(messageOf(caught));
+      setSaving(false);
+    }
+  };
+
+  const browseScriptDir = async () => {
+    setSecurityError(null);
+    setPickingFolder(true);
+    try {
+      const picked = await openFolder({
+        directory: true,
+        multiple: false,
+        title: "Choose the security scripts folder",
+        defaultPath: securityScriptDir.trim() || undefined,
+      });
+      const path = pickedFolderPath(picked);
+      if (path) {
+        setSecurityScriptDir(path);
+      }
+    } catch (caught) {
+      if (mountedRef.current) {
+        setSecurityError(messageOf(caught));
+      }
+    } finally {
+      window.setTimeout(() => {
+        if (mountedRef.current) {
+          setPickingFolder(false);
+        }
+      }, 500);
     }
   };
 
@@ -643,6 +738,11 @@ export function SettingsDialog({
     thinking,
     prompts,
     folderIgnore,
+    securityDisabled,
+    securityMatchOnly,
+    securitySeverity,
+    securityScriptDir,
+    securityCommands,
   });
 
   const revealExe = async () => {
@@ -810,6 +910,54 @@ export function SettingsDialog({
         />
       ) : null}
 
+      {!loading && tab === "security" ? (
+        <SecuritySettingsTab
+          busy={busy}
+          matchOnly={securityMatchOnly}
+          severity={securitySeverity}
+          disabled={securityDisabled}
+          catalog={securityCatalogItems}
+          scriptDir={securityScriptDir}
+          commands={securityCommands}
+          error={securityError}
+          onMatchOnlyChange={setSecurityMatchOnly}
+          onSeverityChange={setSecuritySeverity}
+          onScannerChange={(id, enabled) => {
+            setSecurityDisabled((current) => {
+              const next = enabled ? current.filter((item) => item !== id) : [...current, id];
+              return securityCatalogItems.map((item) => item.id).filter((item) => next.includes(item));
+            });
+          }}
+          onScriptDirChange={(value) => {
+            setSecurityScriptDir(value);
+            setSecurityError(null);
+          }}
+          onBrowseScriptDir={() => void browseScriptDir()}
+          onClearScriptDir={() => {
+            setSecurityScriptDir("");
+            setSecurityError(null);
+          }}
+          onCommandChange={(id, patch) => {
+            setSecurityCommands((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+            setSecurityError(null);
+          }}
+          onAddCommand={() => {
+            setSecurityCommands((current) => {
+              if (current.length >= 20) {
+                return current;
+              }
+              return [...current, { id: `custom-${crypto.randomUUID()}`, label: "", command: "" }];
+            });
+            setSecurityError(null);
+          }}
+          onRemoveCommand={(id) => {
+            setSecurityCommands((current) => current.filter((item) => item.id !== id));
+            setSecurityError(null);
+          }}
+          onSubmit={() => void saveSecurity()}
+        />
+      ) : null}
+
       {!loading && tab === "ignore" ? (
         <IgnoreSettingsTab
           busy={busy}
@@ -854,6 +1002,11 @@ function openedSnapshot(theme: ThemeId, colorMode: ColorMode): SettingsSnapshot 
     thinking: "low",
     prompts: withDefaultPrompts(undefined),
     folderIgnore: "",
+    securityDisabled: [],
+    securityMatchOnly: true,
+    securitySeverity: "low",
+    securityScriptDir: "",
+    securityCommands: [],
   };
 }
 
@@ -885,7 +1038,33 @@ function tabHasChanges(
   if (tab === "ai") {
     return draft.apiKey.trim() !== "" || draft.model !== saved.model || draft.thinking !== saved.thinking || !promptsMatch(draft.prompts, saved.prompts);
   }
+  if (tab === "security") {
+    return (
+      draft.securityMatchOnly !== saved.securityMatchOnly ||
+      draft.securitySeverity !== saved.securitySeverity ||
+      draft.securityScriptDir !== saved.securityScriptDir ||
+      !listsMatch(draft.securityDisabled, saved.securityDisabled) ||
+      !commandsMatch(draft.securityCommands, saved.securityCommands)
+    );
+  }
   return draft.folderIgnore !== saved.folderIgnore;
+}
+
+function commandsMatch(left: readonly SecurityCommand[], right: readonly SecurityCommand[]) {
+  return (
+    left.length === right.length &&
+    left.every((item, index) => {
+      const other = right[index];
+      return item.id === other.id && item.label === other.label && item.command === other.command;
+    })
+  );
+}
+
+function normalizeSecuritySeverity(value: string): SecuritySeverity {
+  if (value === "medium" || value === "high" || value === "critical") {
+    return value;
+  }
+  return "low";
 }
 
 function treeStylesMatch(left: TreeStyle, right: TreeStyle) {

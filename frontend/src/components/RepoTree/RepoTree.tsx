@@ -21,9 +21,9 @@ import { RepoTreeFilterStat } from "./RepoTreeFilterStat";
 import { RepoTreeNode } from "./RepoTreeNode";
 import { TreeContextMenu } from "./TreeContextMenu";
 
-const DEFAULT_WIDTH = 352;
-const MIN_WIDTH = 224;
-const MAX_WIDTH = 640;
+const DEFAULT_WIDTH = 250;
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 450;
 const COLLAPSED_WIDTH = 40;
 const WIDTH_KEY = "ce-git.repo-tree-width";
 const OPEN_KEY = "ce-git.repo-tree-open";

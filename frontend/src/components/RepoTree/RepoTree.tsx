@@ -449,7 +449,7 @@ export function RepoTree({
       id="repo-tree-panel"
       style={panelOpen ? { minWidth: "290px", width } : { minWidth: COLLAPSED_WIDTH, width: COLLAPSED_WIDTH }}
       className={cn(
-        "relative z-10 flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-950",
+        "relative z-10 flex shrink-0 flex-col border-r border-zinc-800 bg-zinc-950 select-none",
         !dragging && "transition-[width,min-width] duration-150 ease-out",
       )}
     >

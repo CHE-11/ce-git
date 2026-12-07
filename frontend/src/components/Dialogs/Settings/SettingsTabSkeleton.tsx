@@ -30,7 +30,7 @@ function AppSkeleton() {
     <SkeletonPanel id="settings-panel-app" labelledBy="settings-tab-app" className="mt-4 flex flex-col gap-3">
       <TextSkeleton
         id="settings-skeleton-app-intro"
-        text="Save stores appearance, editors, and the settings folder. A folder keeps them in ce-git.json, including on a shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git."
+        text="Save stores appearance, Open In apps, and the settings folder. A folder keeps them in ce-git.json, including on a shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git."
         textClassName="text-sm leading-5"
       />
 
@@ -66,11 +66,11 @@ function AppSkeleton() {
       </SkeletonSection>
 
       <SkeletonSection
-        id="settings-skeleton-app-editors"
-        title="Editors"
-        hint="Choose the default used by Open in editor. Turn on Menu to list that editor in the repository and changes right-click menus."
+        id="settings-skeleton-app-open-in"
+        title="Open In"
+        hint="Choose the default used by Open in. Turn on Menu to list an app in the repository and changes right-click menus. Agents start in a terminal at the folder, so they only appear for folders and can't be the default."
       >
-        <div id="settings-skeleton-app-editor-groups" className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div id="settings-skeleton-app-editor-groups" className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {groups.map((group) => (
             <div id={`settings-skeleton-app-editor-group-${group.id}`} key={group.id} className="min-w-0">
               <LineBone

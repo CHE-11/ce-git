@@ -298,7 +298,7 @@ export function RepoDetail({
   if (!path) {
     return (
       <section id="repo-detail" className="flex min-w-0 flex-1 flex-col bg-zinc-950">
-        <header id="repo-detail-empty-header" className="border-b border-zinc-800 px-4 py-3">
+        <header id="repo-detail-empty-header" className="border-b border-zinc-800 px-4 py-3 select-none">
           <div id="repo-detail-empty-badges" className="flex flex-wrap gap-1.5">
             <SecurityBadge open={securityOpen} onToggle={onToggleSecurity} />
           </div>
@@ -339,7 +339,7 @@ export function RepoDetail({
 
   return (
     <section id="repo-detail" className="flex min-w-0 flex-1 flex-col bg-zinc-950">
-      <header id="repo-detail-header" className="border-b border-zinc-800 px-4 py-3">
+      <header id="repo-detail-header" className="border-b border-zinc-800 px-4 py-3 select-none">
         <div id="repo-detail-title-row" className="flex items-center justify-between gap-3">
           <h2 id="repo-detail-name" className="min-w-0 truncate text-lg font-semibold text-zinc-100">
             {name}

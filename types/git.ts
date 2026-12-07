@@ -438,6 +438,13 @@ export interface AiCommitDraft {
 
 export type SecuritySeverity = "low" | "medium" | "high" | "critical";
 
+/** A custom Open In entry. `command` is the command line; `{path}` is replaced with the folder or file. */
+export interface OpenInCommand {
+  id: string;
+  label: string;
+  command: string;
+}
+
 export interface SecurityCommand {
   id: string;
   label: string;
@@ -496,6 +503,8 @@ export interface AppSettings {
   folderIndicator: boolean;
   defaultEditor: string;
   menuEditors: string[];
+  /** Custom Open In entries, listed after the built-in editors and agents. */
+  openInCommands: OpenInCommand[];
   model: string;
   thinking: ThinkingMode;
   prompts: AiPrompts;

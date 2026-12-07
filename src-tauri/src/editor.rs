@@ -2,16 +2,27 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-pub fn open_in_editor(path: &Path, editor: &str) -> Result<(), String> {
+/// `custom` is the saved command line of a custom Open In entry, looked up by the caller.
+pub fn open_in_editor(path: &Path, editor: &str, custom: Option<&str>) -> Result<(), String> {
     if !path.is_dir() {
         return Err(format!("Folder does not exist: {}", path.display()));
+    }
+    if let Some(command) = custom {
+        return launch_custom(command, path, path);
+    }
+    if let Some(agent) = agent_kind(editor) {
+        return launch_agent(agent, path);
     }
     launch_editor(path, editor)
 }
 
-pub fn open_file_in_editor(path: &Path, editor: &str) -> Result<(), String> {
+pub fn open_file_in_editor(path: &Path, editor: &str, custom: Option<&str>) -> Result<(), String> {
     if !path.is_file() {
         return Err(format!("File does not exist: {}", path.display()));
+    }
+    if let Some(command) = custom {
+        let folder = path.parent().unwrap_or(path);
+        return launch_custom(command, path, folder);
     }
     launch_editor(path, editor)
 }
@@ -137,16 +148,109 @@ const KINDS: &[EditorKind] = &[
     },
 ];
 
+/// A coding agent CLI. It runs in a terminal opened at the folder.
+pub struct AgentKind {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub program: &'static str,
+    pub args: &'static [&'static str],
+}
+
+const AGENTS: &[AgentKind] = &[
+    AgentKind {
+        id: "opencode",
+        label: "OpenCode",
+        program: "opencode",
+        args: &[],
+    },
+    AgentKind {
+        id: "claude",
+        label: "Claude Code",
+        program: "claude",
+        args: &[],
+    },
+    AgentKind {
+        id: "codex",
+        label: "Codex",
+        program: "codex",
+        args: &[],
+    },
+    AgentKind {
+        id: "goose",
+        label: "Goose",
+        program: "goose",
+        args: &["session"],
+    },
+    AgentKind {
+        id: "gemini",
+        label: "Gemini CLI",
+        program: "gemini",
+        args: &[],
+    },
+    AgentKind {
+        id: "copilot",
+        label: "GitHub Copilot CLI",
+        program: "copilot",
+        args: &[],
+    },
+    AgentKind {
+        id: "cursor-agent",
+        label: "Cursor CLI",
+        program: "cursor-agent",
+        args: &[],
+    },
+    AgentKind {
+        id: "amp",
+        label: "Amp",
+        program: "amp",
+        args: &[],
+    },
+    AgentKind {
+        id: "aider",
+        label: "Aider",
+        program: "aider",
+        args: &[],
+    },
+    AgentKind {
+        id: "crush",
+        label: "Crush",
+        program: "crush",
+        args: &[],
+    },
+    AgentKind {
+        id: "qwen",
+        label: "Qwen Code",
+        program: "qwen",
+        args: &[],
+    },
+];
+
+/// Editors that can be the default. Agents and custom entries are checked separately.
 pub fn is_known_editor(id: &str) -> bool {
     id == DEFAULT_EDITOR || KINDS.iter().any(|kind| kind.id == id)
+}
+
+pub fn is_agent(id: &str) -> bool {
+    agent_kind(id).is_some()
+}
+
+/// Built-in entries that can be listed in the right-click menus.
+pub fn is_menu_choice(id: &str) -> bool {
+    is_known_editor(id) || is_agent(id)
 }
 
 pub fn editor_kind(id: &str) -> Option<&'static EditorKind> {
     KINDS.iter().find(|kind| kind.id == id)
 }
 
+pub fn agent_kind(id: &str) -> Option<&'static AgentKind> {
+    AGENTS.iter().find(|kind| kind.id == id)
+}
+
 pub fn editor_ids() -> impl Iterator<Item = &'static str> {
-    std::iter::once(DEFAULT_EDITOR).chain(KINDS.iter().map(|kind| kind.id))
+    std::iter::once(DEFAULT_EDITOR)
+        .chain(KINDS.iter().map(|kind| kind.id))
+        .chain(AGENTS.iter().map(|kind| kind.id))
 }
 
 pub fn default_menu_editors() -> Vec<String> {
@@ -199,9 +303,16 @@ pub fn open_in_editor_with_files(
     folder: &Path,
     files: &[PathBuf],
     editor: &str,
+    custom: Option<&str>,
 ) -> Result<(), String> {
     if !folder.is_dir() {
         return Err(format!("Folder does not exist: {}", folder.display()));
+    }
+    if let Some(command) = custom {
+        return launch_custom(command, folder, folder);
+    }
+    if let Some(agent) = agent_kind(editor) {
+        return launch_agent(agent, folder);
     }
     let executable = if editor.is_empty() || editor == DEFAULT_EDITOR {
         resolve_editor()?
@@ -235,6 +346,107 @@ fn spawn_editor(editor: &Path, folder: &Path, files: &[PathBuf]) -> std::io::Res
         let _ = child.wait();
     });
     Ok(())
+}
+
+fn launch_agent(agent: &AgentKind, folder: &Path) -> Result<(), String> {
+    crate::files::open_agent_terminal(folder, agent.label, agent.program, agent.args)
+}
+
+/// Runs a custom Open In command line without a shell. `target` is the folder or file.
+fn launch_custom(template: &str, target: &Path, folder: &Path) -> Result<(), String> {
+    let target = crate::files::display_path(target);
+    let folder = crate::files::display_path(folder);
+    let (program, args) = custom_command_line(template, &target.to_string_lossy())?;
+    let executable = resolve_program(&program)?;
+    let mut command = Command::new(&executable);
+    command.args(&args).current_dir(&folder);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // A console program gets its own window. A GUI program is unaffected.
+        command.creation_flags(0x0000_0010);
+    }
+    #[cfg(not(windows))]
+    {
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("Could not run {program}: {error}"))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+/// Splits the template into a program and arguments. `{path}` is replaced in every
+/// token. Without it, the path is added as the last argument.
+fn custom_command_line(template: &str, target: &str) -> Result<(String, Vec<String>), String> {
+    let tokens = split_command_line(template);
+    if tokens.is_empty() {
+        return Err("This Open In entry has no command.".into());
+    }
+    let has_placeholder = tokens.iter().any(|token| token.contains("{path}"));
+    let mut parts: Vec<String> = tokens
+        .into_iter()
+        .map(|token| token.replace("{path}", target))
+        .collect();
+    if !has_placeholder {
+        parts.push(target.to_string());
+    }
+    let program = parts.remove(0);
+    Ok((program, parts))
+}
+
+fn split_command_line(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for character in value.chars() {
+        match character {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            character if character.is_whitespace() && !quoted => {
+                if started {
+                    tokens.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            character => {
+                current.push(character);
+                started = true;
+            }
+        }
+    }
+    if started {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn resolve_program(program: &str) -> Result<PathBuf, String> {
+    let path = Path::new(program);
+    if path.is_absolute() || path.components().count() > 1 {
+        return if path.is_file() {
+            Ok(path.to_path_buf())
+        } else {
+            Err(format!("{program} was not found."))
+        };
+    }
+    #[cfg(windows)]
+    {
+        windows::where_program(program).ok_or_else(|| format!("{program} was not found on PATH."))
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(PathBuf::from(program))
+    }
 }
 
 fn expand_env(value: &str) -> String {
@@ -665,6 +877,24 @@ mod windows {
         fallback
     }
 
+    /// `where` also lists extensionless shell scripts, which Windows cannot run.
+    pub(super) fn where_program(name: &str) -> Option<PathBuf> {
+        let output = hidden_command("where.exe").arg(name).output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        text.lines()
+            .map(|line| PathBuf::from(line.trim()))
+            .find(|path| {
+                let runnable = path
+                    .extension()
+                    .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
+                    .is_some_and(|extension| matches!(extension.as_str(), "exe" | "com" | "cmd" | "bat"));
+                runnable && path.is_file()
+            })
+    }
+
     fn hidden_command(program: &str) -> Command {
         use std::os::windows::process::CommandExt;
         let mut command = Command::new(program);
@@ -739,7 +969,36 @@ mod windows {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use super::{exe_from_open_command, expand_env, opens_folders};
+    use super::{custom_command_line, exe_from_open_command, expand_env, opens_folders};
+
+    #[test]
+    fn custom_commands_replace_the_path_placeholder() {
+        let (program, args) =
+            custom_command_line(r#"wezterm start --cwd "{path}""#, r"C:\Repos\a b").unwrap();
+        assert_eq!(program, "wezterm");
+        assert_eq!(args, vec!["start", "--cwd", r"C:\Repos\a b"]);
+
+        let (program, args) =
+            custom_command_line(r#""C:\Program Files\App\app.exe" -n"#, r"C:\Repos\x").unwrap();
+        assert_eq!(program, r"C:\Program Files\App\app.exe");
+        assert_eq!(args, vec!["-n", r"C:\Repos\x"]);
+
+        let (_, args) = custom_command_line("tool --dir={path}", "/home/o'brien").unwrap();
+        assert_eq!(args, vec!["--dir=/home/o'brien"]);
+
+        assert!(custom_command_line("   ", "x").is_err());
+    }
+
+    #[test]
+    fn agents_are_menu_choices_but_not_editors() {
+        for id in ["opencode", "claude", "codex", "goose"] {
+            assert!(super::is_agent(id));
+            assert!(super::is_menu_choice(id));
+            assert!(!super::is_known_editor(id));
+        }
+        assert!(super::editor_ids().any(|id| id == "claude"));
+        assert!(!super::is_menu_choice("notepad"));
+    }
 
     #[test]
     fn reads_quoted_executable() {

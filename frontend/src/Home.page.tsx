@@ -61,7 +61,7 @@ export function HomePage() {
   const [matchWorking, setMatchWorking] = useState(false);
 
   useEffect(() => {
-    document.title = "ce-git";
+    document.title = import.meta.env.DEV ? "ce-git (DEV MODE)" : "ce-git";
   }, []);
 
   useDevFeedback({
@@ -357,7 +357,7 @@ export function HomePage() {
     },
     {
       id: "open-editor",
-      label: openInLabel(editorById(workspace.defaultEditor)),
+      label: openInLabel(editorById(workspace.defaultEditor, workspace.openInCommands)),
       group: "Active repo",
       disabled: busy || !hasActive,
       run: () => {

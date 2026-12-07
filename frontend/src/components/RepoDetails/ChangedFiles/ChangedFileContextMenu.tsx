@@ -100,7 +100,7 @@ export function ChangedFileContextMenu({
   const copyRelativeLabel = countLabel(targets.length, "Copy relative file path", `Copy ${targets.length} relative file paths`);
   const programLabel = countLabel(openable.length, "Open with default program", `Open ${openable.length} files with default program`);
   const revealLabel = fileManagerLabel();
-  const editors = editorsForMenu(menuEditors);
+  const editors = editorsForMenu(menuEditors, "file");
 
   useLayoutEffect(() => {
     if (!folderOpen || !focusFolders) {

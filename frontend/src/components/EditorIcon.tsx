@@ -1,6 +1,6 @@
-import { AppWindow, SquareCode } from "lucide-react";
+import { AppWindow, Bot, SquareCode, SquareTerminal } from "lucide-react";
 import type { ReactNode } from "react";
-import type { EditorId } from "../lib/editors";
+import { isAgentId, isCustomEditorId, type EditorId } from "../lib/editors";
 
 type EditorIconProps = {
   id: string;
@@ -16,6 +16,12 @@ export function EditorIcon({ id, editor }: EditorIconProps) {
   }
   if (editor === "default") {
     return <AppWindow id={id} className="size-3.5 shrink-0" aria-hidden="true" />;
+  }
+  if (isAgentId(editor)) {
+    return <Bot id={id} className="size-3.5 shrink-0" aria-hidden="true" />;
+  }
+  if (isCustomEditorId(editor)) {
+    return <SquareTerminal id={id} className="size-3.5 shrink-0" aria-hidden="true" />;
   }
   return <SquareCode id={id} className="size-3.5 shrink-0" aria-hidden="true" />;
 }

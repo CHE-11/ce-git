@@ -222,6 +222,91 @@ pub fn open_in_terminal(path: &Path, command: Option<&str>) -> Result<(), String
     }
 }
 
+/// Opens a terminal at `path` and starts a built-in agent CLI. `program` and `args`
+/// come from the fixed agent list, never from the webview.
+pub fn open_agent_terminal(
+    path: &Path,
+    label: &str,
+    program: &str,
+    args: &[&str],
+) -> Result<(), String> {
+    let path = display_path(path);
+    if !path.is_dir() {
+        return Err(format!("Folder does not exist: {}", path.display()));
+    }
+    #[cfg(windows)]
+    {
+        return windows_shell::open_encoded_powershell(
+            &path,
+            &agent_powershell(&path, label, program, args),
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = label;
+        let line = agent_command_line(program, args);
+        return spawn_command(
+            "osascript",
+            &["-e", AGENT_APPLESCRIPT, &path.to_string_lossy(), &line],
+        );
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = label;
+        return linux_run_shell(&path, &unix_agent_shell(&path, program, args));
+    }
+}
+
+#[cfg(any(test, unix))]
+fn agent_command_line(program: &str, args: &[&str]) -> String {
+    std::iter::once(program)
+        .chain(args.iter().copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(target_os = "macos")]
+const AGENT_APPLESCRIPT: &str = r#"on run argv
+  set repoPath to item 1 of argv
+  set agentCommand to item 2 of argv
+  tell application "Terminal"
+    activate
+    do script "cd " & quoted form of repoPath & " && " & agentCommand
+  end tell
+end run"#;
+
+#[cfg(any(test, all(unix, not(target_os = "macos"))))]
+fn unix_agent_shell(path: &Path, program: &str, args: &[&str]) -> String {
+    format!(
+        "cd {} && {}; exec \"${{SHELL:-sh}}\"",
+        shell_single_quote(&path.to_string_lossy()),
+        agent_command_line(program, args)
+    )
+}
+
+#[cfg(any(test, windows))]
+fn agent_powershell(path: &Path, label: &str, program: &str, args: &[&str]) -> String {
+    let quoted = powershell_single_quote(&path.to_string_lossy());
+    let name = powershell_single_quote(program);
+    let command = std::iter::once(program)
+        .chain(args.iter().copied())
+        .map(powershell_single_quote)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let missing = powershell_single_quote(&format!(
+        "{label} was not found. Install it, then make sure {program} is on PATH."
+    ));
+    format!(
+        "Set-Location -LiteralPath {quoted}\r\n\
+{POWERSHELL_RELOAD_PATH}\
+if (-not (Get-Command {name} -ErrorAction SilentlyContinue)) {{\r\n\
+    Write-Host {missing}\r\n\
+    return\r\n\
+}}\r\n\
+& {command}\r\n"
+    )
+}
+
 /// The webview may only ask for a terminal, or for `gh auth login`.
 /// Anything else would run as a shell command.
 fn accepted_terminal_command(command: Option<&str>) -> Result<bool, String> {
@@ -499,7 +584,12 @@ fn linux_open_terminal(path: &Path, login: bool) -> Result<(), String> {
         }
         return spawn_command("gnome-terminal", &["--working-directory", &directory]);
     }
-    let shell = unix_github_login_shell(path);
+    linux_run_shell(path, &unix_github_login_shell(path))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn linux_run_shell(path: &Path, shell: &str) -> Result<(), String> {
+    let directory = path.to_string_lossy();
     // gnome-terminal treats `-e` as one argument and ignores the rest, so a
     // split `sh -lc <script>` would open a shell and never run the login.
     if spawn_command(
@@ -562,16 +652,21 @@ fn powershell_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
+/// The app's PATH is fixed at launch, so a CLI installed since then is missing from it.
+#[cfg(any(test, windows))]
+const POWERSHELL_RELOAD_PATH: &str = "\
+$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')\r\n\
+$user = [Environment]::GetEnvironmentVariable('Path', 'User')\r\n\
+if ($machine -or $user) {\r\n\
+    $env:Path = (@($machine, $user) | Where-Object { $_ }) -join ';'\r\n\
+}\r\n";
+
 #[cfg(any(test, windows))]
 fn github_login_powershell(path: &Path) -> String {
     let quoted = powershell_single_quote(&path.to_string_lossy());
     format!(
         "Set-Location -LiteralPath {quoted}\r\n\
-$machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')\r\n\
-$user = [Environment]::GetEnvironmentVariable('Path', 'User')\r\n\
-if ($machine -or $user) {{\r\n\
-    $env:Path = (@($machine, $user) | Where-Object {{ $_ }}) -join ';'\r\n\
-}}\r\n\
+{POWERSHELL_RELOAD_PATH}\
 if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {{\r\n\
     Write-Host 'GitHub CLI (gh) was not found. Install it from https://cli.github.com, then run: gh auth login'\r\n\
     return\r\n\
@@ -1113,6 +1208,23 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{}: {error}", script.file_name));
             assert!(!body.trim().is_empty(), "{}", script.file_name);
         }
+    }
+
+    #[test]
+    fn agent_scripts_quote_the_folder_and_run_the_agent() {
+        let script = super::agent_powershell(
+            Path::new(r"C:\Repos\O'Brien"),
+            "Goose",
+            "goose",
+            &["session"],
+        );
+        assert!(script.contains("Set-Location -LiteralPath 'C:\\Repos\\O''Brien'"));
+        assert!(script.contains("GetEnvironmentVariable('Path', 'Machine')"));
+        assert!(script.contains("Get-Command 'goose'"));
+        assert!(script.contains("& 'goose' 'session'"));
+
+        let shell = super::unix_agent_shell(Path::new("/home/a b"), "claude", &[]);
+        assert_eq!(shell, "cd '/home/a b' && claude; exec \"${SHELL:-sh}\"");
     }
 
     #[test]

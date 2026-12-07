@@ -1,7 +1,17 @@
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AiPrompts, AppSettings, GitSettings, OpenAiModel, SecurityCatalogItem, SecurityCommand, SecuritySeverity, ThinkingMode } from "../../../../../types/git";
+import type {
+  AiPrompts,
+  AppSettings,
+  GitSettings,
+  OpenAiModel,
+  OpenInCommand,
+  SecurityCatalogItem,
+  SecurityCommand,
+  SecuritySeverity,
+  ThinkingMode,
+} from "../../../../../types/git";
 import {
   applyAppearance,
   normalizeColorMode,
@@ -30,7 +40,18 @@ import {
   saveAppSettings,
   saveGitSettings,
 } from "../../../lib/git-client";
-import { normalizeEditor, normalizeMenuEditors, readDefaultEditor, readMenuEditors, type EditorId } from "../../../lib/editors";
+import {
+  MAX_OPEN_IN_COMMANDS,
+  newOpenInCommand,
+  normalizeEditor,
+  normalizeMenuEditors,
+  normalizeOpenInCommands,
+  openInCommandsError,
+  readDefaultEditor,
+  readMenuEditors,
+  readOpenInCommands,
+  type EditorId,
+} from "../../../lib/editors";
 import { folderIgnoreError, messageOf, pickedFolderPath } from "../../../lib/tree";
 import { readToolbarLabels } from "../../Toolbar/toolbar-labels";
 import { readTreeStyle, treeStyleFrom, type TreeStyle } from "../../../lib/tree-style";
@@ -63,6 +84,7 @@ type SettingsSnapshot = {
   treeStyle: TreeStyle;
   defaultEditor: EditorId;
   menuEditors: readonly EditorId[];
+  openInCommands: OpenInCommand[];
   name: string;
   email: string;
   defaultBranch: string;
@@ -111,6 +133,7 @@ export function SettingsDialog({
   const [treeStyle, setTreeStyle] = useState<TreeStyle>(readTreeStyle);
   const [defaultEditor, setDefaultEditor] = useState(readDefaultEditor);
   const [menuEditors, setMenuEditors] = useState(readMenuEditors);
+  const [openInCommands, setOpenInCommands] = useState<OpenInCommand[]>(readOpenInCommands);
   const [exePath, setExePath] = useState("");
   const [version, setVersion] = useState("");
   const [warning, setWarning] = useState<string | null>(null);
@@ -230,6 +253,9 @@ export function SettingsDialog({
         snapshot.securityScriptDir = settings.securityScriptDir ?? "";
         snapshot.securityCommands = nextCommands;
         snapshot.prompts = withDefaultPrompts(settings.prompts);
+        const nextOpenIn = normalizeOpenInCommands(settings.openInCommands);
+        setOpenInCommands(nextOpenIn);
+        snapshot.openInCommands = nextOpenIn;
         const appearance = settings.shared
           ? {
               theme: normalizeTheme(settings.theme),
@@ -244,8 +270,8 @@ export function SettingsDialog({
         if (settings.shared) {
           const nextZoom = clampDialogZoom(settings.fontZoom);
           const nextTree = treeStyleFrom(settings);
-          const nextEditor = normalizeEditor(settings.defaultEditor);
-          const nextMenuEditors = normalizeMenuEditors(settings.menuEditors);
+          const nextEditor = normalizeEditor(settings.defaultEditor, nextOpenIn);
+          const nextMenuEditors = normalizeMenuEditors(settings.menuEditors, nextOpenIn);
           setZoom(nextZoom);
           setToolbarLabels(settings.toolbarLabels);
           setTreeStyle(nextTree);
@@ -394,8 +420,10 @@ export function SettingsDialog({
     setZoom(clampDialogZoom(preview.fontZoom));
     setToolbarLabels(preview.toolbarLabels);
     setTreeStyle(treeStyleFrom(preview));
-    setDefaultEditor(normalizeEditor(preview.defaultEditor));
-    setMenuEditors(normalizeMenuEditors(preview.menuEditors));
+    const previewOpenIn = normalizeOpenInCommands(preview.openInCommands);
+    setOpenInCommands(previewOpenIn);
+    setDefaultEditor(normalizeEditor(preview.defaultEditor, previewOpenIn));
+    setMenuEditors(normalizeMenuEditors(preview.menuEditors, previewOpenIn));
     setPrompts(withDefaultPrompts(preview.prompts));
     applyAppearance(appearance.theme, appearance.colorMode);
   };
@@ -445,6 +473,11 @@ export function SettingsDialog({
   };
 
   const saveApp = async () => {
+    const invalid = openInCommandsError(openInCommands);
+    if (invalid) {
+      setAppError(invalid);
+      return;
+    }
     setSaving(true);
     setAppError(null);
     try {
@@ -457,6 +490,11 @@ export function SettingsDialog({
         ...treeStyle,
         defaultEditor,
         menuEditors,
+        openInCommands: openInCommands.map((command) => ({
+          id: command.id,
+          label: command.label.trim(),
+          command: command.command.trim(),
+        })),
         selectedPrompt,
         prompts,
         folderIgnore,
@@ -729,6 +767,7 @@ export function SettingsDialog({
     treeStyle,
     defaultEditor,
     menuEditors,
+    openInCommands,
     name,
     email,
     defaultBranch,
@@ -762,8 +801,32 @@ export function SettingsDialog({
   const showMenuEditor = (editor: EditorId, shown: boolean) => {
     setMenuEditors((current) => {
       const next = shown ? [...current, editor] : current.filter((item) => item !== editor);
-      return normalizeMenuEditors(next);
+      return normalizeMenuEditors(next, openInCommands);
     });
+  };
+
+  const addOpenInCommand = () => {
+    if (openInCommands.length >= MAX_OPEN_IN_COMMANDS) {
+      return;
+    }
+    const added = newOpenInCommand();
+    const next = [...openInCommands, added];
+    setOpenInCommands(next);
+    setMenuEditors((current) => normalizeMenuEditors([...current, added.id], next));
+    setAppError(null);
+  };
+
+  const changeOpenInCommand = (id: string, patch: Partial<Pick<OpenInCommand, "label" | "command">>) => {
+    setOpenInCommands((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
+    setAppError(null);
+  };
+
+  const removeOpenInCommand = (id: string) => {
+    const next = openInCommands.filter((item) => item.id !== id);
+    setOpenInCommands(next);
+    setMenuEditors((current) => normalizeMenuEditors(current, next));
+    setDefaultEditor((current) => normalizeEditor(current, next));
+    setAppError(null);
   };
 
   return (
@@ -822,6 +885,10 @@ export function SettingsDialog({
           onTreeStyleChange={changeTreeStyle}
           defaultEditor={defaultEditor}
           menuEditors={menuEditors}
+          openInCommands={openInCommands}
+          onAddOpenInCommand={addOpenInCommand}
+          onOpenInCommandChange={changeOpenInCommand}
+          onRemoveOpenInCommand={removeOpenInCommand}
           exePath={exePath}
           version={version}
           warning={warning}
@@ -994,6 +1061,7 @@ function openedSnapshot(theme: ThemeId, colorMode: ColorMode): SettingsSnapshot 
     treeStyle: readTreeStyle(),
     defaultEditor: readDefaultEditor(),
     menuEditors: readMenuEditors(),
+    openInCommands: readOpenInCommands(),
     name: "",
     email: "",
     defaultBranch: "",
@@ -1024,7 +1092,8 @@ function tabHasChanges(
       draft.toolbarLabels !== saved.toolbarLabels ||
       !treeStylesMatch(draft.treeStyle, saved.treeStyle) ||
       draft.defaultEditor !== saved.defaultEditor ||
-      !listsMatch(draft.menuEditors, saved.menuEditors)
+      !listsMatch(draft.menuEditors, saved.menuEditors) ||
+      !commandsMatch(draft.openInCommands, saved.openInCommands)
     );
   }
   if (tab === "git") {

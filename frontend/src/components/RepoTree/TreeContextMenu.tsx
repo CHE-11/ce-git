@@ -71,6 +71,7 @@ export function TreeContextMenu({
   const canHideFolder = !isRepo && !isRoot;
   const showManage = isRepo || canHideFolder || removedCount > 0;
   const editors = editorsForMenu(menuEditors);
+  const fileEditors = editorsForMenu(menuEditors, "file");
 
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text);
@@ -111,9 +112,9 @@ export function TreeContextMenu({
         />
       ))}
 
-      {isRepo && editors.length > 0 ? <ContextMenuSeparator id="tree-context-separator-gitignore" /> : null}
+      {isRepo && fileEditors.length > 0 ? <ContextMenuSeparator id="tree-context-separator-gitignore" /> : null}
       {isRepo
-        ? editors.map((editor) => (
+        ? fileEditors.map((editor) => (
             <ContextMenuItem
               id={`tree-context-gitignore-${editor.id}`}
               key={`gitignore-${editor.id}`}

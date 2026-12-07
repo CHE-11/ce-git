@@ -56,7 +56,15 @@ import {
 import { withDefaultPrompts } from "./commit-prompts";
 import { baseName, collectRepos, containingRoot, findTreeNode, hiddenTreeItems, hideIgnoredFolders, hideRemovedRepos, messageOf, normalizePath, pathEquals, pathIsInside, pickedFolderPath } from "./tree";
 import { applyUserThemeCss, publishAppearance } from "./appearance";
-import { publishDefaultEditor, publishMenuEditors, readDefaultEditor, readMenuEditors, type EditorId } from "./editors";
+import {
+  publishDefaultEditor,
+  publishMenuEditors,
+  publishOpenInCommands,
+  readDefaultEditor,
+  readMenuEditors,
+  readOpenInCommands,
+  type EditorId,
+} from "./editors";
 import { publishToolbarLabels, readToolbarLabels } from "../components/Toolbar/toolbar-labels";
 import { publishTreeStyle, readTreeStyle, type TreeStyle } from "./tree-style";
 import { clampZoom, publishZoom, readZoom, ZOOM_EVENT } from "./zoom";
@@ -225,6 +233,7 @@ export function useWorkspace() {
   const [treeStyle, setTreeStyle] = useState<TreeStyle>(readTreeStyle);
   const [defaultEditor, setDefaultEditor] = useState(readDefaultEditor);
   const [menuEditors, setMenuEditors] = useState(readMenuEditors);
+  const [openInCommands, setOpenInCommands] = useState(readOpenInCommands);
   const [prCounts, setPrCounts] = useState<Record<string, PullRequestCounts>>({});
 
   const sharedRef = useRef(false);
@@ -508,6 +517,7 @@ export function useWorkspace() {
       const nextIgnore = settings.folderIgnore ?? "";
       const ignoreChanged = nextIgnore !== folderIgnoreRef.current;
       folderIgnoreRef.current = nextIgnore;
+      setOpenInCommands(publishOpenInCommands(settings.openInCommands));
       const useFilePreferences = settings.shared || source === "save";
       if (useFilePreferences) {
         const prompts = withDefaultPrompts(settings.prompts);
@@ -2008,6 +2018,7 @@ export function useWorkspace() {
     treeStyle,
     defaultEditor,
     menuEditors,
+    openInCommands,
     trees,
     repos,
     statuses,

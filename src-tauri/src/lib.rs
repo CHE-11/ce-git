@@ -78,6 +78,7 @@ fn save_app_settings(
     folder_indicator: bool,
     default_editor: String,
     menu_editors: Vec<String>,
+    open_in_commands: Option<Vec<app_settings::OpenInCommand>>,
     selected_prompt: Option<u8>,
     prompts: Vec<String>,
     folder_ignore: String,
@@ -96,6 +97,7 @@ fn save_app_settings(
         folder_indicator,
         default_editor,
         menu_editors,
+        open_in_commands.unwrap_or_default(),
         selected_prompt,
         prompts,
         folder_ignore,
@@ -476,18 +478,32 @@ async fn open_github_url(url: String) -> Result<(), String> {
         .map_err(|error| error.to_string())?
 }
 
+fn custom_open_in(app: &tauri::AppHandle, editor: &str) -> Result<Option<String>, String> {
+    if app_settings::is_open_in_id(editor) {
+        app_settings::open_in_command(app, editor).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 #[tauri::command]
-async fn open_in_editor(path: String, editor: String) -> Result<(), String> {
+async fn open_in_editor(app: tauri::AppHandle, path: String, editor: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::editor::open_in_editor(Path::new(&path), &editor)
+        let custom = custom_open_in(&app, &editor)?;
+        crate::editor::open_in_editor(Path::new(&path), &editor, custom.as_deref())
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-async fn open_merge_in_editor(path: String, editor: String) -> Result<(), String> {
+async fn open_merge_in_editor(
+    app: tauri::AppHandle,
+    path: String,
+    editor: String,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let custom = custom_open_in(&app, &editor)?;
         let repo = PathBuf::from(&path);
         let files = git::conflict_files(&repo)
             .into_iter()
@@ -495,7 +511,7 @@ async fn open_merge_in_editor(path: String, editor: String) -> Result<(), String
             .filter(|file| file.is_file())
             .take(12)
             .collect::<Vec<_>>();
-        crate::editor::open_in_editor_with_files(&repo, &files, &editor)
+        crate::editor::open_in_editor_with_files(&repo, &files, &editor, custom.as_deref())
     })
     .await
     .map_err(|error| error.to_string())?
@@ -798,13 +814,24 @@ async fn search_directory(repo: String, query: String) -> Result<files::DirSearc
 }
 
 #[tauri::command]
-async fn open_change(repo: String, path: String, mode: String) -> Result<(), String> {
+async fn open_change(
+    app: tauri::AppHandle,
+    repo: String,
+    path: String,
+    mode: String,
+) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let full = git::contained_path(Path::new(&repo), &path)?;
         match mode.as_str() {
             "default" => files::open_with_default(&full),
-            "editor" => crate::editor::open_file_in_editor(&full, "default"),
-            other => crate::editor::open_file_in_editor(&full, other),
+            "editor" => crate::editor::open_file_in_editor(&full, "default", None),
+            other if crate::editor::is_agent(other) => {
+                crate::editor::open_in_editor(Path::new(&repo), other, None)
+            }
+            other => {
+                let custom = custom_open_in(&app, other)?;
+                crate::editor::open_file_in_editor(&full, other, custom.as_deref())
+            }
         }
     })
     .await
@@ -822,6 +849,8 @@ pub fn run() {
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
             if let Some(window) = app.get_webview_window("main") {
                 window.set_icon(icon)?;
+                #[cfg(debug_assertions)]
+                window.set_title("ce-git (DEV MODE)")?;
             }
             #[cfg(debug_assertions)]
             {

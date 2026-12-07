@@ -104,7 +104,7 @@ export function Toolbar({...props}: ToolbarProps) {
   }, [promptMenuOpen]);
 
   return (
-    <header id="toolbar" className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950 px-3 py-2">
+    <header id="toolbar" className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-950 px-3 py-2 select-none">
       <div id="toolbar-left" className="flex items-center gap-2">
         <ToolbarIconButton id="app-settings-button" label="Settings" onClick={props.onOpenAppSettings} disabled={props.busy} title="Settings" showLabel={props.showLabels}>
           <Settings id="app-settings-icon" className="size-4" />

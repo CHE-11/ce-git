@@ -27,6 +27,7 @@ import type {
   CreatedPullRequest,
   CreatePullRequestRequest,
   MergePullRequestRequest,
+  OpenInCommand,
   PublishOptions,
   PullRequestCounts,
   PullRequestDetail,
@@ -109,6 +110,7 @@ export function saveAppSettings(settings: {
   folderIndicator: boolean;
   defaultEditor: string;
   menuEditors: string[];
+  openInCommands: OpenInCommand[];
   selectedPrompt: number | null;
   prompts: AiPrompts;
   folderIgnore: string;

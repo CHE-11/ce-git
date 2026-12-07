@@ -1,5 +1,6 @@
-import { FolderSearch, Loader2, RefreshCcw, Trash2 } from "lucide-react";
+import { FolderSearch, Loader2, Plus, RefreshCcw, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
+import type { OpenInCommand } from "../../../../../types/git";
 import {
   COLOR_MODE_OPTIONS,
   resolveMode,
@@ -9,7 +10,15 @@ import {
   type ThemeId,
 } from "../../../lib/appearance";
 import { cn } from "../../../lib/cn";
-import { editorGroups, type EditorId } from "../../../lib/editors";
+import {
+  editorGroups,
+  isAgentId,
+  MAX_OPEN_IN_COMMANDS,
+  OPEN_IN_PATH_TOKEN,
+  type CustomEditorId,
+  type EditorChoice,
+  type EditorId,
+} from "../../../lib/editors";
 import { fileManagerLabel } from "../../../lib/changes";
 import type { TreeStyle } from "../../../lib/tree-style";
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../../../lib/zoom";
@@ -27,6 +36,7 @@ type AppSettingsTabProps = {
   treeStyle: TreeStyle;
   defaultEditor: EditorId;
   menuEditors: readonly EditorId[];
+  openInCommands: readonly OpenInCommand[];
   warning: string | null;
   error: string | null;
   onFolderChange: (folder: string) => void;
@@ -38,6 +48,9 @@ type AppSettingsTabProps = {
   onTreeStyleChange: (patch: Partial<TreeStyle>) => void;
   onDefaultEditorChange: (editor: EditorId) => void;
   onMenuEditorChange: (editor: EditorId, shown: boolean) => void;
+  onAddOpenInCommand: () => void;
+  onOpenInCommandChange: (id: string, patch: Partial<Pick<OpenInCommand, "label" | "command">>) => void;
+  onRemoveOpenInCommand: (id: string) => void;
   onBrowse: () => void;
   onClearFolder: () => void;
   onRevealExe: () => void;
@@ -58,6 +71,7 @@ export function AppSettingsTab({
   treeStyle,
   defaultEditor,
   menuEditors,
+  openInCommands,
   warning,
   error,
   onFolderChange,
@@ -69,6 +83,9 @@ export function AppSettingsTab({
   onTreeStyleChange,
   onDefaultEditorChange,
   onMenuEditorChange,
+  onAddOpenInCommand,
+  onOpenInCommandChange,
+  onRemoveOpenInCommand,
   onBrowse,
   onClearFolder,
   onRevealExe,
@@ -94,7 +111,7 @@ export function AppSettingsTab({
         }}
       >
         <p id="app-settings-intro" className="text-sm leading-5 text-zinc-400">
-          Save stores appearance, editors, and the settings folder. A folder keeps them in ce-git.json, including on a
+          Save stores appearance, Open In apps, and the settings folder. A folder keeps them in ce-git.json, including on a
           shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git.
         </p>
 
@@ -197,66 +214,129 @@ export function AppSettingsTab({
         </SettingsSection>
 
         <SettingsSection
-          id="app-settings-editors"
-          title="Editors"
-          hint="Choose the default used by Open in editor. Turn on Menu to list that editor in the repository and changes right-click menus."
+          id="app-settings-open-in"
+          title="Open In"
+          hint="Choose the default used by Open in. Turn on Menu to list an app in the repository and changes right-click menus. Agents start in a terminal at the folder, so they only appear for folders and can't be the default."
         >
-          <div id="app-settings-editor-groups" role="radiogroup" aria-labelledby="app-settings-editors-heading" className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {groups.map((group) => (
-              <div id={`app-settings-editor-group-${group.id}`} key={group.id} className="min-w-0">
-                <h4 id={`app-settings-editor-group-${group.id}-label`} className="mb-1.5 text-xs font-medium text-zinc-400">
-                  {group.label}
+          <div id="app-settings-open-in-choices" role="radiogroup" aria-labelledby="app-settings-open-in-heading">
+            <div id="app-settings-editor-groups" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {groups.map((group) => (
+                <div id={`app-settings-editor-group-${group.id}`} key={group.id} className="min-w-0">
+                  <h4 id={`app-settings-editor-group-${group.id}-label`} className="mb-1.5 text-xs font-medium text-zinc-400">
+                    {group.label}
+                  </h4>
+                  <div id={`app-settings-editor-group-${group.id}-list`} className="flex flex-col gap-1">
+                    {group.editors.map((editor) => (
+                      <BuiltInOpenInRow
+                        key={editor.id}
+                        editor={editor}
+                        selected={defaultEditor === editor.id}
+                        shown={menuEditors.includes(editor.id)}
+                        busy={busy}
+                        onDefault={() => onDefaultEditorChange(editor.id)}
+                        onMenuChange={(shown) => onMenuEditorChange(editor.id, shown)}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div id="app-settings-open-in-custom" className="mt-4">
+              <div id="app-settings-open-in-custom-heading" className="mb-1.5 flex items-center justify-between gap-2">
+                <h4 id="app-settings-open-in-custom-label" className="text-xs font-medium text-zinc-400">
+                  Custom
                 </h4>
-                <div id={`app-settings-editor-group-${group.id}-list`} className="flex flex-col gap-1">
-                  {group.editors.map((editor) => {
-                    const selected = defaultEditor === editor.id;
-                    const shown = menuEditors.includes(editor.id);
+                <Button
+                  id="app-settings-open-in-custom-add"
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onAddOpenInCommand}
+                  disabled={busy || openInCommands.length >= MAX_OPEN_IN_COMMANDS}
+                >
+                  <Plus id="app-settings-open-in-custom-add-icon" className="size-3.5" aria-hidden="true" />
+                  <span id="app-settings-open-in-custom-add-label">Add</span>
+                </Button>
+              </div>
+              {openInCommands.length === 0 ? (
+                <p id="app-settings-open-in-custom-empty" className="text-xs text-zinc-500">
+                  Add a name and an argument to open folders and files with any other program.
+                </p>
+              ) : (
+                <div id="app-settings-open-in-custom-list" className="flex flex-col gap-1">
+                  {openInCommands.map((command, index) => {
+                    const id = command.id as CustomEditorId;
+                    const name = command.label.trim() || `custom entry ${index + 1}`;
+                    const selected = defaultEditor === id;
                     return (
                       <div
-                        id={`app-settings-editor-${editor.id}`}
-                        key={editor.id}
+                        id={`app-settings-editor-${id}`}
+                        key={id}
                         className={cn(
                           "flex items-center gap-2 rounded-md border px-2 py-1",
                           selected ? "border-sky-600 bg-sky-950/30" : "border-zinc-800 bg-zinc-950",
                         )}
                       >
                         <input
-                          id={`app-settings-editor-${editor.id}-default`}
+                          id={`app-settings-editor-${id}-default`}
                           type="radio"
                           name="app-settings-default-editor"
                           checked={selected}
                           disabled={busy}
-                          onChange={() => onDefaultEditorChange(editor.id)}
+                          aria-label={`Use ${name} as the default`}
+                          onChange={() => onDefaultEditorChange(id)}
                           className="size-3.5 shrink-0 accent-sky-500 disabled:opacity-50"
                         />
-                        <label
-                          id={`app-settings-editor-${editor.id}-name`}
-                          htmlFor={`app-settings-editor-${editor.id}-default`}
-                          className="min-w-0 flex-1 truncate text-sm text-zinc-100"
+                        <input
+                          id={`app-settings-editor-${id}-label`}
+                          value={command.label}
+                          disabled={busy}
+                          placeholder="Name"
+                          aria-label={`Custom entry ${index + 1} name`}
+                          onChange={(event) => onOpenInCommandChange(id, { label: event.target.value })}
+                          className="h-7 w-36 shrink-0 rounded-md border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50"
+                        />
+                        <input
+                          id={`app-settings-editor-${id}-command`}
+                          value={command.command}
+                          disabled={busy}
+                          spellCheck={false}
+                          autoComplete="off"
+                          placeholder={`wezterm start --cwd ${OPEN_IN_PATH_TOKEN}`}
+                          aria-label={`Custom entry ${index + 1} argument`}
+                          onChange={(event) => onOpenInCommandChange(id, { command: event.target.value })}
+                          className="h-7 min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 font-mono text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50"
+                        />
+                        <MenuToggle
+                          id={`app-settings-editor-${id}`}
+                          checked={menuEditors.includes(id)}
+                          disabled={busy}
+                          onChange={(shown) => onMenuEditorChange(id, shown)}
+                        />
+                        <Button
+                          id={`app-settings-editor-${id}-remove`}
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="size-7 shrink-0 px-0"
+                          aria-label={`Remove ${name}`}
+                          title="Remove"
+                          onClick={() => onRemoveOpenInCommand(id)}
+                          disabled={busy}
                         >
-                          {editor.label}
-                        </label>
-                        <label
-                          id={`app-settings-editor-${editor.id}-menu-label`}
-                          htmlFor={`app-settings-editor-${editor.id}-menu`}
-                          className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400"
-                        >
-                          <input
-                            id={`app-settings-editor-${editor.id}-menu`}
-                            type="checkbox"
-                            checked={shown}
-                            disabled={busy}
-                            onChange={(event) => onMenuEditorChange(editor.id, event.target.checked)}
-                            className="size-3.5 accent-sky-500 disabled:opacity-50"
-                          />
-                          <span id={`app-settings-editor-${editor.id}-menu-text`}>Menu</span>
-                        </label>
+                          <Trash2 id={`app-settings-editor-${id}-remove-icon`} className="size-3.5" aria-hidden="true" />
+                        </Button>
                       </div>
                     );
                   })}
                 </div>
-              </div>
-            ))}
+              )}
+              <p id="app-settings-open-in-custom-hint" className="mt-2 text-xs leading-5 text-zinc-500">
+                Argument is the program and its arguments. {OPEN_IN_PATH_TOKEN} is replaced with the folder or file. Without it, the path is added at
+                the end. Quote a program path that has spaces.
+              </p>
+            </div>
           </div>
         </SettingsSection>
 
@@ -448,6 +528,82 @@ export function AppSettingsTab({
         </p>
       ) : null}
     </>
+  );
+}
+
+function BuiltInOpenInRow({
+  editor,
+  selected,
+  shown,
+  busy,
+  onDefault,
+  onMenuChange,
+}: {
+  editor: EditorChoice;
+  selected: boolean;
+  shown: boolean;
+  busy: boolean;
+  onDefault: () => void;
+  onMenuChange: (shown: boolean) => void;
+}) {
+  const id = `app-settings-editor-${editor.id}`;
+  const agent = isAgentId(editor.id);
+  return (
+    <div
+      id={id}
+      className={cn(
+        "flex items-center gap-2 rounded-md border px-2 py-1",
+        selected ? "border-sky-600 bg-sky-950/30" : "border-zinc-800 bg-zinc-950",
+      )}
+    >
+      {agent ? (
+        <span id={`${id}-name`} className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+          {editor.label}
+        </span>
+      ) : (
+        <>
+          <input
+            id={`${id}-default`}
+            type="radio"
+            name="app-settings-default-editor"
+            checked={selected}
+            disabled={busy}
+            onChange={onDefault}
+            className="size-3.5 shrink-0 accent-sky-500 disabled:opacity-50"
+          />
+          <label id={`${id}-name`} htmlFor={`${id}-default`} className="min-w-0 flex-1 truncate text-sm text-zinc-100">
+            {editor.label}
+          </label>
+        </>
+      )}
+      <MenuToggle id={id} checked={shown} disabled={busy} onChange={onMenuChange} />
+    </div>
+  );
+}
+
+function MenuToggle({
+  id,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label id={`${id}-menu-label`} htmlFor={`${id}-menu`} className="flex shrink-0 items-center gap-1.5 text-xs text-zinc-400">
+      <input
+        id={`${id}-menu`}
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.checked)}
+        className="size-3.5 accent-sky-500 disabled:opacity-50"
+      />
+      <span id={`${id}-menu-text`}>Menu</span>
+    </label>
   );
 }
 

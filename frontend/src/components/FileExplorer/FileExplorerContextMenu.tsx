@@ -33,8 +33,8 @@ export function FileExplorerContextMenu({
   onClose,
 }: FileExplorerContextMenuProps) {
   const folder = entry.kind === "folder";
-  const editors = editorsForMenu(menuEditors);
   const target = folder ? "folder" : "file";
+  const editors = editorsForMenu(menuEditors, target);
 
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text);

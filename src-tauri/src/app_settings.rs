@@ -130,7 +130,11 @@ pub struct AppSettings {
     pub security_severity: String,
     pub security_script_dir: String,
     pub security_commands: Vec<SecurityCommand>,
+    pub open_in_commands: Vec<OpenInCommand>,
 }
+
+/// A named custom Open In entry. `command` is the command line, with `{path}` for the target.
+pub type OpenInCommand = SecurityCommand;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -217,6 +221,7 @@ struct PortableFile {
     security_severity: String,
     security_script_dir: String,
     security_commands: Vec<SecurityCommand>,
+    open_in_commands: Vec<OpenInCommand>,
 }
 
 fn default_security_match_only() -> bool {
@@ -251,6 +256,7 @@ impl Default for PortableFile {
             security_severity: "low".to_string(),
             security_script_dir: String::new(),
             security_commands: Vec::new(),
+            open_in_commands: Vec::new(),
         }
     }
 }
@@ -294,6 +300,7 @@ pub fn save_app_settings(
     folder_indicator: bool,
     default_editor: String,
     menu_editors: Vec<String>,
+    open_in_commands: Vec<OpenInCommand>,
     selected_prompt: Option<u8>,
     prompts: Vec<String>,
     folder_ignore: String,
@@ -319,8 +326,6 @@ pub fn save_app_settings(
         let prompt = normalize_prompt(selected_prompt);
         let prompts = normalize_prompts(prompts);
         let folder_ignore = normalize_folder_ignore(&folder_ignore)?;
-        let default_editor = normalize_editor(&default_editor);
-        let menu_editors = normalize_menu_editors(menu_editors);
         let destination_exists = !next_folder.is_empty() && settings_path(&next_folder).is_file();
         let plan = folder_plan(&loaded.folder, &next_folder, destination_exists);
 
@@ -343,6 +348,9 @@ pub fn save_app_settings(
                 file.folder_indicator = folder_indicator;
                 file.default_editor = default_editor;
                 file.menu_editors = menu_editors;
+                file.open_in_commands = open_in_commands;
+                file.normalize_open_in();
+                write_local_open_in(app, &file.open_in_commands)?;
                 Ok(view_of(&Loaded {
                     folder: String::new(),
                     shared: false,
@@ -374,6 +382,7 @@ pub fn save_app_settings(
                 file.folder_indicator = folder_indicator;
                 file.default_editor = default_editor;
                 file.menu_editors = menu_editors;
+                file.open_in_commands = open_in_commands;
                 file.selected_prompt = prompt;
                 file.prompts = prompts;
                 file.folder_ignore = folder_ignore;
@@ -650,7 +659,26 @@ fn view_of(loaded: &Loaded) -> AppSettings {
         security_severity: file.security_severity.clone(),
         security_script_dir: file.security_script_dir.clone(),
         security_commands: file.security_commands.clone(),
+        open_in_commands: file.open_in_commands.clone(),
     }
+}
+
+/// The command line saved for a custom Open In entry. The webview sends only the id.
+pub fn open_in_command(app: &AppHandle, id: &str) -> Result<String, String> {
+    with_settings_lock(|| {
+        let loaded = load_locked(app)?;
+        loaded
+            .file
+            .open_in_commands
+            .iter()
+            .find(|command| command.id == id)
+            .map(|command| command.command.clone())
+            .ok_or_else(|| "That Open In entry isn't saved. Save the settings and try again.".into())
+    })
+}
+
+pub fn is_open_in_id(id: &str) -> bool {
+    is_custom_command_id(id)
 }
 
 fn read_local(app: &AppHandle) -> Result<PortableFile, String> {
@@ -688,7 +716,8 @@ fn read_local(app: &AppHandle) -> Result<PortableFile, String> {
             Some(JsonValue::String(value)) => value,
             Some(_) => String::new(),
         },
-        security_commands: security_commands_from(settings.get("securityCommands")),
+        security_commands: custom_commands_from(settings.get("securityCommands")),
+        open_in_commands: custom_commands_from(settings.get("openInCommands")),
         ..PortableFile::default()
     };
     file.normalize_in_place();
@@ -728,6 +757,14 @@ fn write_local_security(app: &AppHandle, file: &PortableFile) -> Result<(), Stri
     store.set("securitySeverity", json!(file.security_severity));
     store.set("securityScriptDir", json!(file.security_script_dir));
     store.set("securityCommands", json!(file.security_commands));
+    store.save().map_err(|error| error.to_string())
+}
+
+fn write_local_open_in(app: &AppHandle, commands: &[OpenInCommand]) -> Result<(), String> {
+    let store = app
+        .store(POINTER_STORE)
+        .map_err(|error| error.to_string())?;
+    store.set("openInCommands", json!(commands));
     store.save().map_err(|error| error.to_string())
 }
 
@@ -908,6 +945,7 @@ fn read_portable_file(path: &Path) -> Result<PortableFile, String> {
     let mut value: JsonValue = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} is not valid ce-git settings: {error}", path.display()))?;
     let missing_script_dir = prepare_security_json(&mut value);
+    prepare_open_in_json(&mut value);
     let mut file: PortableFile = serde_json::from_value(value)
         .map_err(|error| format!("{} is not valid ce-git settings: {error}", path.display()))?;
     if missing_script_dir {
@@ -970,6 +1008,42 @@ fn prepare_security_json(value: &mut JsonValue) -> bool {
     missing_script_dir
 }
 
+/// Bad Open In values are dropped so the rest of the file still loads.
+fn prepare_open_in_json(value: &mut JsonValue) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    if let Some(commands) = object.get("openInCommands").cloned() {
+        match commands.as_array() {
+            Some(items) => {
+                let kept = items
+                    .iter()
+                    .filter_map(loose_command_json)
+                    .collect::<Vec<_>>();
+                object.insert("openInCommands".to_string(), JsonValue::Array(kept));
+            }
+            None => {
+                object.remove("openInCommands");
+            }
+        }
+    }
+    let menu_ok = match object.get("menuEditors") {
+        Some(item) => item
+            .as_array()
+            .is_some_and(|items| items.iter().all(|entry| entry.is_string())),
+        None => true,
+    };
+    if !menu_ok {
+        object.remove("menuEditors");
+    }
+    if object
+        .get("defaultEditor")
+        .is_some_and(|item| !item.is_string())
+    {
+        object.remove("defaultEditor");
+    }
+}
+
 fn loose_command_json(item: &JsonValue) -> Option<JsonValue> {
     let object = item.as_object()?;
     Some(json!({
@@ -979,7 +1053,7 @@ fn loose_command_json(item: &JsonValue) -> Option<JsonValue> {
     }))
 }
 
-fn security_commands_from(value: Option<JsonValue>) -> Vec<SecurityCommand> {
+fn custom_commands_from(value: Option<JsonValue>) -> Vec<SecurityCommand> {
     let Some(items) = value.and_then(|value| value.as_array().cloned()) else {
         return Vec::new();
     };
@@ -1077,8 +1151,7 @@ impl PortableFile {
         if self.folder_color_background && self.folder_font_color {
             self.folder_font_color = false;
         }
-        self.default_editor = normalize_editor(&self.default_editor);
-        self.menu_editors = normalize_menu_editors(std::mem::take(&mut self.menu_editors));
+        self.normalize_open_in();
         self.model = self.model.trim().to_string();
         self.thinking = normalize_thinking(&self.thinking);
         self.prompts = normalize_prompts(std::mem::take(&mut self.prompts));
@@ -1088,7 +1161,17 @@ impl PortableFile {
         self.security_severity = normalize_security_severity(&self.security_severity);
         self.security_script_dir = normalize_security_script_dir(&self.security_script_dir);
         self.security_commands =
-            normalize_security_commands(std::mem::take(&mut self.security_commands));
+            normalize_custom_commands(std::mem::take(&mut self.security_commands));
+    }
+
+    fn normalize_open_in(&mut self) {
+        self.open_in_commands =
+            normalize_custom_commands(std::mem::take(&mut self.open_in_commands));
+        self.default_editor = normalize_editor(&self.default_editor, &self.open_in_commands);
+        self.menu_editors = normalize_menu_editors(
+            std::mem::take(&mut self.menu_editors),
+            &self.open_in_commands,
+        );
     }
 }
 
@@ -1123,7 +1206,7 @@ fn normalize_security_script_dir(value: &str) -> String {
     }
 }
 
-fn normalize_security_commands(commands: Vec<SecurityCommand>) -> Vec<SecurityCommand> {
+fn normalize_custom_commands(commands: Vec<SecurityCommand>) -> Vec<SecurityCommand> {
     const MAX_COMMANDS: usize = 20;
     let mut kept = Vec::new();
     for command in commands {
@@ -1193,26 +1276,31 @@ fn normalize_theme(value: &str) -> String {
     }
 }
 
-fn normalize_editor(value: &str) -> String {
+fn normalize_editor(value: &str, custom: &[OpenInCommand]) -> String {
     let value = value.trim();
-    if crate::editor::is_known_editor(value) {
+    if crate::editor::is_known_editor(value) || custom.iter().any(|command| command.id == value) {
         value.to_string()
     } else {
         crate::editor::DEFAULT_EDITOR.to_string()
     }
 }
 
-fn normalize_menu_editors(values: Vec<String>) -> Vec<String> {
-    let mut chosen = Vec::new();
-    for value in values {
-        let id = value.trim();
-        if crate::editor::is_known_editor(id) && !chosen.iter().any(|item: &String| item == id) {
-            chosen.push(id.to_string());
-        }
-    }
+/// Built-in entries in their fixed order, then custom entries in the order they were added.
+fn normalize_menu_editors(values: Vec<String>, custom: &[OpenInCommand]) -> Vec<String> {
+    let chosen: Vec<String> = values
+        .into_iter()
+        .map(|value| value.trim().to_string())
+        .collect();
+    let is_chosen = |id: &str| chosen.iter().any(|item| item == id);
     crate::editor::editor_ids()
-        .filter(|id| chosen.iter().any(|item| item == *id))
+        .filter(|id| crate::editor::is_menu_choice(id) && is_chosen(id))
         .map(str::to_string)
+        .chain(
+            custom
+                .iter()
+                .filter(|command| is_chosen(&command.id))
+                .map(|command| command.id.clone()),
+        )
         .collect()
 }
 
@@ -1530,6 +1618,57 @@ mod tests {
         assert!(loose.security_match_only);
         assert!(loose.security_disabled.is_empty());
         assert!(loose.security_commands.is_empty());
+
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn open_in_entries_round_trip_and_old_files_still_load() {
+        let directory = std::env::temp_dir().join(format!(
+            "ce-git-open-in-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("ce-git.json");
+
+        std::fs::write(&path, br#"{"defaultEditor":"cursor","menuEditors":["code"]}"#).unwrap();
+        let old = super::read_portable_file(&path).unwrap().normalize();
+        assert!(old.open_in_commands.is_empty());
+        assert_eq!(old.default_editor, "cursor");
+        assert_eq!(old.menu_editors, vec!["code".to_string()]);
+
+        let custom = "custom-11111111-1111-1111-1111-111111111111";
+        let missing = "custom-22222222-2222-2222-2222-222222222222";
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"defaultEditor":"{custom}","menuEditors":["{custom}","claude","{missing}","code"],"openInCommands":[{{"id":"{custom}","label":"WezTerm","command":"wezterm start --cwd {{path}}"}},{{"id":"nope","label":"A","command":"b"}}]}}"#
+            ),
+        )
+        .unwrap();
+        let loaded = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(loaded.open_in_commands.len(), 1);
+        assert_eq!(loaded.default_editor, custom);
+        assert_eq!(
+            loaded.menu_editors,
+            vec!["code".to_string(), "claude".to_string(), custom.to_string()]
+        );
+        write_portable_file(&path, &loaded).unwrap();
+        let again = super::read_portable_file(&path).unwrap().normalize();
+        assert_eq!(again, loaded);
+
+        let mut agent_default = again;
+        agent_default.default_editor = "claude".into();
+        assert_eq!(agent_default.normalize().default_editor, "default");
+
+        std::fs::write(&path, br#"{"openInCommands":{},"menuEditors":[1],"defaultEditor":2}"#)
+            .unwrap();
+        let loose = super::read_portable_file(&path).unwrap().normalize();
+        assert!(loose.open_in_commands.is_empty());
+        assert_eq!(loose.default_editor, "default");
 
         let _ = std::fs::remove_dir_all(&directory);
     }

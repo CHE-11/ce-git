@@ -838,8 +838,168 @@ async fn open_change(
     .map_err(|error| error.to_string())?
 }
 
+/// Shrinks the icon enough to fit a yellow ring, so a dev window is obvious on the taskbar.
+#[cfg(debug_assertions)]
+fn dev_taskbar_icon(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
+    let width = icon.width() as usize;
+    let height = icon.height() as usize;
+    let source = icon.rgba();
+    let outline = (width.min(height) / 13).max(2);
+    if width < 3
+        || height < 3
+        || outline * 2 >= width
+        || outline * 2 >= height
+        || source.len() < width * height * 4
+    {
+        return tauri::image::Image::new_owned(source.to_vec(), icon.width(), icon.height());
+    }
+
+    let inner_w = width - outline * 2;
+    let inner_h = height - outline * 2;
+    let mut scaled = vec![0u8; width * height * 4];
+    for y in 0..inner_h {
+        for x in 0..inner_w {
+            let sx = (x as f32 + 0.5) * width as f32 / inner_w as f32 - 0.5;
+            let sy = (y as f32 + 0.5) * height as f32 / inner_h as f32 - 0.5;
+            let pixel = sample_rgba(source, width, height, sx, sy);
+            let dest = ((y + outline) * width + (x + outline)) * 4;
+            scaled[dest..dest + 4].copy_from_slice(&pixel);
+        }
+    }
+
+    let mut distance = vec![u16::MAX / 2; width * height];
+    for index in 0..width * height {
+        if scaled[index * 4 + 3] > 16 {
+            distance[index] = 0;
+        }
+    }
+    chamfer(&mut distance, width, height);
+
+    let mut rgba = vec![0u8; width * height * 4];
+    let yellow = [255.0_f32, 204.0, 0.0];
+    for index in 0..width * height {
+        let dist = distance[index] as f32 / 3.0;
+        let ring = (outline as f32 + 0.75 - dist).clamp(0.0, 1.0);
+        let base = index * 4;
+        let src_a = scaled[base + 3] as f32 / 255.0;
+        let out_a = src_a + ring * (1.0 - src_a);
+        if out_a <= 0.0 {
+            continue;
+        }
+        for channel in 0..3 {
+            let mixed =
+                scaled[base + channel] as f32 * src_a + yellow[channel] * ring * (1.0 - src_a);
+            rgba[base + channel] = (mixed / out_a).round().clamp(0.0, 255.0) as u8;
+        }
+        rgba[base + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    tauri::image::Image::new_owned(rgba, icon.width(), icon.height())
+}
+
+#[cfg(debug_assertions)]
+fn sample_rgba(source: &[u8], width: usize, height: usize, x: f32, y: f32) -> [u8; 4] {
+    let x = x.clamp(0.0, (width - 1) as f32);
+    let y = y.clamp(0.0, (height - 1) as f32);
+    let x0 = x.floor() as usize;
+    let y0 = y.floor() as usize;
+    let x1 = (x0 + 1).min(width - 1);
+    let y1 = (y0 + 1).min(height - 1);
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let mut pixel = [0.0_f32; 4];
+    for (weight_x, sx) in [(1.0 - tx, x0), (tx, x1)] {
+        for (weight_y, sy) in [(1.0 - ty, y0), (ty, y1)] {
+            let index = (sy * width + sx) * 4;
+            let weight = weight_x * weight_y;
+            for channel in 0..4 {
+                pixel[channel] += source[index + channel] as f32 * weight;
+            }
+        }
+    }
+    pixel.map(|channel| channel.round().clamp(0.0, 255.0) as u8)
+}
+
+/// Chamfer distance (orthogonal 3, diagonal 4) so the ring follows the icon shape.
+#[cfg(debug_assertions)]
+fn chamfer(distance: &mut [u16], width: usize, height: usize) {
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let mut best = distance[index];
+            if x > 0 {
+                best = best.min(distance[index - 1].saturating_add(3));
+            }
+            if y > 0 {
+                best = best.min(distance[index - width].saturating_add(3));
+                if x > 0 {
+                    best = best.min(distance[index - width - 1].saturating_add(4));
+                }
+                if x + 1 < width {
+                    best = best.min(distance[index - width + 1].saturating_add(4));
+                }
+            }
+            distance[index] = best;
+        }
+    }
+    for y in (0..height).rev() {
+        for x in (0..width).rev() {
+            let index = y * width + x;
+            let mut best = distance[index];
+            if x + 1 < width {
+                best = best.min(distance[index + 1].saturating_add(3));
+            }
+            if y + 1 < height {
+                let below = index + width;
+                best = best.min(distance[below].saturating_add(3));
+                if x + 1 < width {
+                    best = best.min(distance[below + 1].saturating_add(4));
+                }
+                if x > 0 {
+                    best = best.min(distance[below - 1].saturating_add(4));
+                }
+            }
+            distance[index] = best;
+        }
+    }
+}
+
+/// Windows debug builds otherwise share the installed app's bundle id.
+/// The `.dev` id is only the instance lock. Settings stay in the release
+/// folders, and the webview uses its own profile so both processes can run.
+#[cfg(all(windows, debug_assertions))]
+fn separate_dev_instance(context: &mut tauri::Context<tauri::Wry>) {
+    use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
+    const RELEASE_ID: &str = "com.ce.git";
+    let config = context.config_mut();
+    config.identifier = format!("{RELEASE_ID}.dev");
+    for window in &mut config.app.windows {
+        window.data_directory = Some(std::path::PathBuf::from("webview-dev"));
+        window.title = format!("{} (dev)", window.title);
+    }
+    let roaming = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    let local = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from);
+    let (Some(roaming), Some(local)) = (roaming, local) else {
+        return;
+    };
+    config.app.app_directories_override = Some(AppDirectoriesOverride::Directories(
+        AppDirectoryOverrides {
+            config: Some(roaming.join(RELEASE_ID)),
+            data: Some(roaming.join(RELEASE_ID)),
+            local_data: Some(local.join(RELEASE_ID)),
+            cache: None,
+            log: None,
+        },
+    ));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg_attr(not(all(windows, debug_assertions)), allow(unused_mut))]
+    let mut context = tauri::generate_context!();
+    #[cfg(all(windows, debug_assertions))]
+    separate_dev_instance(&mut context);
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
@@ -847,9 +1007,13 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
+            #[cfg(debug_assertions)]
+            let icon = dev_taskbar_icon(&icon);
             if let Some(window) = app.get_webview_window("main") {
                 window.set_icon(icon)?;
-                #[cfg(debug_assertions)]
+                // Windows debug builds already suffix the configured title in
+                // `separate_dev_instance`. Other debug builds still need a label.
+                #[cfg(all(debug_assertions, not(windows)))]
                 window.set_title("ce-git (DEV MODE)")?;
             }
             #[cfg(debug_assertions)]
@@ -963,7 +1127,7 @@ pub fn run() {
             dev_feedback_probe,
             dev_feedback_push
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|_app, event| {
             if let tauri::RunEvent::Exit = event {
@@ -971,4 +1135,29 @@ pub fn run() {
                 dev_feedback::clear_port_file();
             }
         });
+}
+
+#[cfg(all(test, debug_assertions))]
+mod dev_icon_tests {
+    use super::dev_taskbar_icon;
+
+    #[test]
+    fn dev_icon_keeps_the_folder_and_adds_a_yellow_ring() {
+        let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")).unwrap();
+        let outlined = dev_taskbar_icon(&icon);
+        let width = outlined.width() as usize;
+        let height = outlined.height() as usize;
+        let rgba = outlined.rgba();
+        let center = ((height / 2) * width + width / 2) * 4;
+        assert!(rgba[center] > 180 && rgba[center + 1] < 80, "center should stay red");
+
+        let mut yellow = 0;
+        for pixel in rgba.chunks_exact(4) {
+            if pixel[0] > 220 && pixel[1] > 160 && pixel[1] < 230 && pixel[2] < 40 && pixel[3] > 200
+            {
+                yellow += 1;
+            }
+        }
+        assert!(yellow > 1000, "yellow ring pixels: {yellow}");
+    }
 }

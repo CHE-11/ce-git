@@ -178,7 +178,7 @@ export function CommitBox({
               : "Only the last commit's message changes. Undo puts it back."
             : openaiReady === false
               ? "Add an API key in AI settings."
-              : "Edit or clear the message and description. Nothing is committed until you press Commit."}
+              : ""}
         </p>
         <span id="uncommit-wrap" className="inline-flex" title={uncommitBlocked ?? `Remove “${firstLine(headCommit?.message ?? "")}” and keep its changes as uncommitted files`}>
           <Button id="uncommit-button" variant="ghost" disabled={busy || uncommitBlocked !== null} onClick={() => setConfirmUncommit(true)} className="disabled:pointer-events-none">

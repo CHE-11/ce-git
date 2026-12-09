@@ -156,6 +156,27 @@ const KINDS: &[EditorKind] = &[
 
 const WORKSPACES: &[EditorKind] = &[
     EditorKind {
+        id: "muxel",
+        label: "Muxel",
+        commands: &["muxel"],
+        exe_names: &["muxel.exe"],
+        folders: &["muxel"],
+    },
+    EditorKind {
+        id: "paseo",
+        label: "Paseo",
+        commands: &["paseo"],
+        exe_names: &["Paseo.exe"],
+        folders: &["Paseo", "paseo"],
+    },
+    EditorKind {
+        id: "emdash",
+        label: "Emdash Classic",
+        commands: &["emdash"],
+        exe_names: &["Emdash.exe"],
+        folders: &["Emdash", "emdash"],
+    },
+    EditorKind {
         id: "github-desktop",
         label: "GitHub Desktop",
         commands: &["github"],
@@ -779,6 +800,14 @@ mod windows {
     }
 
     pub(super) fn locate(kind: &super::EditorKind) -> Option<PathBuf> {
+        if kind.id == "muxel" {
+            if let Some(path) = env::var_os("LOCALAPPDATA")
+                .map(|local| PathBuf::from(local).join("muxel/muxel.exe"))
+                .filter(|path| path.is_file())
+            {
+                return Some(path);
+            }
+        }
         match kind.id {
             "code" => return find_code(),
             "code-insiders" => return find_code_insiders(),

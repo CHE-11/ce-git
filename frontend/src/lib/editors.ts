@@ -14,15 +14,18 @@ export const EDITORS = [
   { id: "windsurf", label: "Windsurf", group: "Editors" },
   { id: "zed", label: "Zed", group: "Editors" },
   { id: "sublime", label: "Sublime Text", group: "Editors" },
-  { id: "idea", label: "IntelliJ IDEA", group: "JetBrains" },
-  { id: "webstorm", label: "WebStorm", group: "JetBrains" },
-  { id: "pycharm", label: "PyCharm", group: "JetBrains" },
+  { id: "idea", label: "IntelliJ IDEA", group: "Editors" },
+  { id: "webstorm", label: "WebStorm", group: "Editors" },
+  { id: "pycharm", label: "PyCharm", group: "Editors" },
   { id: "goland", label: "GoLand", group: "JetBrains" },
   { id: "rustrover", label: "RustRover", group: "JetBrains" },
   { id: "rider", label: "Rider", group: "JetBrains" },
   { id: "clion", label: "CLion", group: "JetBrains" },
   { id: "phpstorm", label: "PhpStorm", group: "JetBrains" },
   { id: "rubymine", label: "RubyMine", group: "JetBrains" },
+  { id: "orca", label: "Orca", group: "Workspaces" },
+  { id: "github-desktop", label: "GitHub Desktop", group: "Workspaces" },
+  { id: "gitkraken", label: "GitKraken", group: "Workspaces" },
   { id: "opencode", label: "OpenCode", group: "Agents" },
   { id: "claude", label: "Claude Code", group: "Agents" },
   { id: "codex", label: "Codex", group: "Agents" },
@@ -48,7 +51,7 @@ export const DEFAULT_MENU_EDITORS: EditorId[] = ["default", "code", "cursor"];
 
 const EDITOR_GROUPS = [
   { id: "editors", label: "Editors" },
-  { id: "jetbrains", label: "JetBrains" },
+  { id: "workspaces", label: "Workspaces" },
   { id: "agents", label: "Agents" },
 ] as const;
 
@@ -67,6 +70,10 @@ export function isAgentId(value: string) {
   return EDITORS.some((editor) => editor.id === value && editor.group === "Agents");
 }
 
+export function isFolderOnlyId(value: string) {
+  return EDITORS.some((editor) => editor.id === value && editor.group === "Workspaces") || isAgentId(value);
+}
+
 export function newOpenInCommand(): OpenInCommand {
   return { id: `custom-${crypto.randomUUID()}`, label: "", command: "" };
 }
@@ -83,7 +90,7 @@ function allChoices(commands: readonly OpenInCommand[]): EditorChoice[] {
 
 export function normalizeEditor(value: string | null | undefined, commands: readonly OpenInCommand[] = readOpenInCommands()): EditorId {
   const id = value?.trim() ?? "";
-  if (isBuiltInEditorId(id) && !isAgentId(id)) {
+  if (isBuiltInEditorId(id) && !isFolderOnlyId(id)) {
     return id;
   }
   if (isCustomEditorId(id) && commands.some((command) => command.id === id)) {
@@ -116,7 +123,7 @@ export function editorGroups() {
 export function editorsForMenu(selected: readonly string[] | null | undefined, target: OpenTarget = "folder") {
   const commands = readOpenInCommands();
   const enabled = new Set(normalizeMenuEditors(selected, commands));
-  return allChoices(commands).filter((editor) => enabled.has(editor.id) && (target === "folder" || !isAgentId(editor.id)));
+  return allChoices(commands).filter((editor) => enabled.has(editor.id) && (target === "folder" || !isFolderOnlyId(editor.id)));
 }
 
 export function openInLabel(editor: Pick<EditorChoice, "id" | "label">) {

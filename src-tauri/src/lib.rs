@@ -487,6 +487,32 @@ fn custom_open_in(app: &tauri::AppHandle, editor: &str) -> Result<Option<String>
 }
 
 #[tauri::command]
+async fn drag_folder(app: tauri::AppHandle, window: tauri::Window, path: String) -> Result<(), String> {
+    let folder = std::path::PathBuf::from(path);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("The folder must be an existing absolute path".into());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "linux")]
+        let raw_window = window.gtk_window();
+        #[cfg(not(target_os = "linux"))]
+        let raw_window = tauri::Result::Ok(window);
+        let result = raw_window.map_err(|e| e.to_string()).and_then(|window| {
+            drag::start_drag(
+                &window,
+                drag::DragItem::Files(vec![folder]),
+                drag::Image::Raw(include_bytes!("../icons/icon.png").to_vec()),
+                |_, _| {},
+                drag::Options { mode: drag::DragMode::Copy, ..Default::default() },
+            ).map_err(|e| e.to_string())
+        });
+        let _ = tx.send(result);
+    }).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn open_in_editor(app: tauri::AppHandle, path: String, editor: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let custom = custom_open_in(&app, &editor)?;
@@ -1031,6 +1057,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            drag_folder,
             git_available,
             git_settings,
             save_git_settings,

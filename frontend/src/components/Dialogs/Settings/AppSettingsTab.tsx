@@ -12,7 +12,7 @@ import {
 import { cn } from "../../../lib/cn";
 import {
   editorGroups,
-  isAgentId,
+  isFolderOnlyId,
   MAX_OPEN_IN_COMMANDS,
   OPEN_IN_PATH_TOKEN,
   type CustomEditorId,
@@ -216,12 +216,12 @@ export function AppSettingsTab({
         <SettingsSection
           id="app-settings-open-in"
           title="Open In"
-          hint="Choose the default used by Open in. Turn on Menu to list an app in the repository and changes right-click menus. Agents start in a terminal at the folder, so they only appear for folders and can't be the default."
+          hint="Choose the default used by Open in. Check an app to show it in right-click menus. Workspaces and agents only appear for folders and can't be the default. Agents start in a terminal at the folder."
         >
           <div id="app-settings-open-in-choices" role="radiogroup" aria-labelledby="app-settings-open-in-heading">
-            <div id="app-settings-editor-groups" className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div id="app-settings-editor-groups" className="flex flex-wrap gap-3">
               {groups.map((group) => (
-                <div id={`app-settings-editor-group-${group.id}`} key={group.id} className="min-w-0">
+                <div id={`app-settings-editor-group-${group.id}`} key={group.id} className="min-w-36 flex-1 basis-40">
                   <h4 id={`app-settings-editor-group-${group.id}-label`} className="mb-1.5 text-xs font-medium text-zinc-400">
                     {group.label}
                   </h4>
@@ -310,6 +310,7 @@ export function AppSettingsTab({
                         />
                         <MenuToggle
                           id={`app-settings-editor-${id}`}
+                          name={name}
                           checked={menuEditors.includes(id)}
                           disabled={busy}
                           onChange={(shown) => onMenuEditorChange(id, shown)}
@@ -547,7 +548,7 @@ function BuiltInOpenInRow({
   onMenuChange: (shown: boolean) => void;
 }) {
   const id = `app-settings-editor-${editor.id}`;
-  const agent = isAgentId(editor.id);
+  const agent = isFolderOnlyId(editor.id);
   return (
     <div
       id={id}
@@ -576,18 +577,20 @@ function BuiltInOpenInRow({
           </label>
         </>
       )}
-      <MenuToggle id={id} checked={shown} disabled={busy} onChange={onMenuChange} />
+      <MenuToggle id={id} name={editor.label} checked={shown} disabled={busy} onChange={onMenuChange} />
     </div>
   );
 }
 
 function MenuToggle({
   id,
+  name,
   checked,
   disabled,
   onChange,
 }: {
   id: string;
+  name: string;
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
@@ -597,12 +600,13 @@ function MenuToggle({
       <input
         id={`${id}-menu`}
         type="checkbox"
+        aria-label={`Show ${name} in menus`}
+        title={`Show ${name} in menus`}
         checked={checked}
         disabled={disabled}
         onChange={(event) => onChange(event.target.checked)}
         className="size-3.5 accent-sky-500 disabled:opacity-50"
       />
-      <span id={`${id}-menu-text`}>Menu</span>
     </label>
   );
 }

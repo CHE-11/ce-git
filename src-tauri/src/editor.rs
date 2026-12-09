@@ -10,6 +10,12 @@ pub fn open_in_editor(path: &Path, editor: &str, custom: Option<&str>) -> Result
     if let Some(command) = custom {
         return launch_custom(command, path, path);
     }
+    if editor == "orca" {
+        return launch_orca(path);
+    }
+    if let Some(workspace) = WORKSPACES.iter().find(|kind| kind.id == editor) {
+        return launch_workspace(path, workspace);
+    }
     if let Some(agent) = agent_kind(editor) {
         return launch_agent(agent, path);
     }
@@ -148,6 +154,23 @@ const KINDS: &[EditorKind] = &[
     },
 ];
 
+const WORKSPACES: &[EditorKind] = &[
+    EditorKind {
+        id: "github-desktop",
+        label: "GitHub Desktop",
+        commands: &["github"],
+        exe_names: &["GitHubDesktop.exe"],
+        folders: &["GitHubDesktop", "GitHub Desktop"],
+    },
+    EditorKind {
+        id: "gitkraken",
+        label: "GitKraken",
+        commands: &["gitkraken"],
+        exe_names: &["gitkraken.exe"],
+        folders: &["gitkraken"],
+    },
+];
+
 /// A coding agent CLI. It runs in a terminal opened at the folder.
 pub struct AgentKind {
     pub id: &'static str,
@@ -231,7 +254,7 @@ pub fn is_known_editor(id: &str) -> bool {
 }
 
 pub fn is_agent(id: &str) -> bool {
-    agent_kind(id).is_some()
+    id == "orca" || WORKSPACES.iter().any(|kind| kind.id == id) || agent_kind(id).is_some()
 }
 
 /// Built-in entries that can be listed in the right-click menus.
@@ -250,6 +273,8 @@ pub fn agent_kind(id: &str) -> Option<&'static AgentKind> {
 pub fn editor_ids() -> impl Iterator<Item = &'static str> {
     std::iter::once(DEFAULT_EDITOR)
         .chain(KINDS.iter().map(|kind| kind.id))
+        .chain(std::iter::once("orca"))
+        .chain(WORKSPACES.iter().map(|kind| kind.id))
         .chain(AGENTS.iter().map(|kind| kind.id))
 }
 
@@ -311,6 +336,12 @@ pub fn open_in_editor_with_files(
     if let Some(command) = custom {
         return launch_custom(command, folder, folder);
     }
+    if editor == "orca" {
+        return launch_orca(folder);
+    }
+    if let Some(workspace) = WORKSPACES.iter().find(|kind| kind.id == editor) {
+        return launch_workspace(folder, workspace);
+    }
     if let Some(agent) = agent_kind(editor) {
         return launch_agent(agent, folder);
     }
@@ -350,6 +381,78 @@ fn spawn_editor(editor: &Path, folder: &Path, files: &[PathBuf]) -> std::io::Res
 
 fn launch_agent(agent: &AgentKind, folder: &Path) -> Result<(), String> {
     crate::files::open_agent_terminal(folder, agent.label, agent.program, agent.args)
+}
+
+fn launch_workspace(folder: &Path, kind: &EditorKind) -> Result<(), String> {
+    #[cfg(windows)]
+    let executable = windows::locate(kind).ok_or_else(|| format!("{} was not found.", kind.label))?;
+    #[cfg(not(windows))]
+    let executable = unix_command(kind.commands[0], kind.label)?;
+    spawn_editor(&executable, folder, &[])
+        .map_err(|error| format!("Could not open {} in {}: {error}", folder.display(), kind.label))
+}
+
+fn launch_orca(folder: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let executable = env::var_os("LOCALAPPDATA")
+        .map(|local| PathBuf::from(local).join("Programs/orca/resources/bin/orca.exe"))
+        .filter(|path| path.is_file())
+        .or_else(|| windows::where_program("orca"))
+        .ok_or_else(|| "Orca CLI was not found.".to_string())?;
+    #[cfg(not(windows))]
+    let executable = PathBuf::from("orca");
+
+    let run = |args: &[&std::ffi::OsStr]| -> Result<std::process::Output, String> {
+        let mut command = Command::new(&executable);
+        command.args(args).stdin(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000);
+        }
+        command
+            .output()
+            .map_err(|error| format!("Could not run Orca: {error}"))
+    };
+    let run_checked = |args: &[&std::ffi::OsStr]| -> Result<(), String> {
+        let output = run(args)?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            let message = String::from_utf8_lossy(&output.stderr);
+            Err(format!(
+                "Orca could not open the folder: {}",
+                message.trim()
+            ))
+        }
+    };
+    let selector = format!("path:{}", folder.display());
+    run_checked(&["open".as_ref()])?;
+    if run(&[
+        "worktree".as_ref(),
+        "activate".as_ref(),
+        "--worktree".as_ref(),
+        selector.as_ref(),
+    ])?
+    .status
+    .success()
+    {
+        return Ok(());
+    }
+    run_checked(&[
+        "repo".as_ref(),
+        "add".as_ref(),
+        "--path".as_ref(),
+        folder.as_os_str(),
+        "--kind".as_ref(),
+        "folder".as_ref(),
+    ])?;
+    run_checked(&[
+        "worktree".as_ref(),
+        "activate".as_ref(),
+        "--worktree".as_ref(),
+        selector.as_ref(),
+    ])
 }
 
 /// Runs a custom Open In command line without a shell. `target` is the folder or file.
@@ -568,8 +671,8 @@ mod windows {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
-    use winreg::RegKey;
     use winreg::enums::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    use winreg::RegKey;
 
     use super::{exe_from_open_command, opens_folders};
 
@@ -634,7 +737,11 @@ mod windows {
         let key = hive.open_subkey(path).ok()?;
         let value: String = key.get_value(name).ok()?;
         let value = super::expand_env(value.trim());
-        if value.is_empty() { None } else { Some(value) }
+        if value.is_empty() {
+            None
+        } else {
+            Some(value)
+        }
     }
 
     pub(super) fn find_cursor() -> Option<PathBuf> {
@@ -890,7 +997,9 @@ mod windows {
                 let runnable = path
                     .extension()
                     .map(|extension| extension.to_string_lossy().to_ascii_lowercase())
-                    .is_some_and(|extension| matches!(extension.as_str(), "exe" | "com" | "cmd" | "bat"));
+                    .is_some_and(|extension| {
+                        matches!(extension.as_str(), "exe" | "com" | "cmd" | "bat")
+                    });
                 runnable && path.is_file()
             })
     }
@@ -1033,6 +1142,8 @@ mod tests {
         assert!(super::is_known_editor("windsurf"));
         assert!(super::is_known_editor("idea"));
         assert!(!super::is_known_editor("notepad"));
+        assert!(super::is_menu_choice("orca"));
+        assert!(!super::is_known_editor("orca"));
         assert_eq!(
             super::default_menu_editors(),
             vec![

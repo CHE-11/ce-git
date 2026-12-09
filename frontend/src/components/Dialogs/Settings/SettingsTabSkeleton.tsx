@@ -68,7 +68,7 @@ function AppSkeleton() {
       <SkeletonSection
         id="settings-skeleton-app-open-in"
         title="Open In"
-        hint="Choose the default used by Open in. Turn on Menu to list an app in the repository and changes right-click menus. Agents start in a terminal at the folder, so they only appear for folders and can't be the default."
+        hint="Choose the default used by Open in. Check an app to show it in right-click menus. Workspaces and agents only appear for folders and can't be the default. Agents start in a terminal at the folder."
       >
         <div id="settings-skeleton-app-editor-groups" className="grid grid-cols-1 gap-4 md:grid-cols-3">
           {groups.map((group) => (

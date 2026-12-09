@@ -1,6 +1,6 @@
 [package]
 name = "ce-git"
-version = "1.0.77"
+version = "1.0.80"
 description = "Nested git client"
 authors = ["you"]
 edition = "2024"
@@ -13,6 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+drag = "2.1.1"
 futures = "0.3"
 keyring = { version = "3.6.3", features = ["windows-native"] }
 portable-pty = "0.9.0"

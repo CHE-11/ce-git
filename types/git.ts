@@ -445,6 +445,14 @@ export interface OpenInCommand {
   command: string;
 }
 
+/** An installed program that can open a folder or file. `icon` is a PNG data URL, or empty. */
+export interface LaunchProgram {
+  name: string;
+  path: string;
+  command: string;
+  icon: string;
+}
+
 export interface SecurityCommand {
   id: string;
   label: string;

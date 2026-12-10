@@ -27,6 +27,7 @@ import type {
   CreatedPullRequest,
   CreatePullRequestRequest,
   MergePullRequestRequest,
+  LaunchProgram,
   OpenInCommand,
   PublishOptions,
   PullRequestCounts,
@@ -249,6 +250,14 @@ export type FolderEditor = EditorId;
 
 export function openInEditor(path: string, editor: FolderEditor = "default") {
   return invoke<void>("open_in_editor", { path, editor });
+}
+
+export function listLaunchPrograms() {
+  return invoke<LaunchProgram[]>("list_launch_programs");
+}
+
+export function launchProgramIcon(path: string) {
+  return invoke<string>("launch_program_icon", { path });
 }
 
 export function openMergeInEditor(path: string, editor: FolderEditor = "default") {

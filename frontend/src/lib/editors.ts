@@ -190,7 +190,7 @@ export function openInCommandsError(commands: readonly OpenInCommand[]) {
     const label = command.label.trim();
     const body = command.command.trim();
     if (!label || !body) {
-      return "Enter a name and an argument for each custom Open In entry.";
+      return "Choose a program, or enter a name and a command, for each custom Open In entry.";
     }
     if (label.length > 80) {
       return "Open In names are limited to 80 characters.";

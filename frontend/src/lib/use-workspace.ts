@@ -74,6 +74,7 @@ type SelectMode = "replace" | "toggle" | "range";
 const VERBOSITY_KEY = "ce-git.commit-verbosity";
 const PROMPT_KEY = "ce-git.commit-prompt";
 const CHECK_INTERVAL_MS = 10_000;
+const FULL_REFRESH_INTERVAL_MS = 5 * 60_000;
 
 function readPromptSlot(): number {
   try {
@@ -254,6 +255,10 @@ export function useWorkspace() {
   const gitReadyRef = useRef(true);
   const scanRef = useRef<Promise<string[]> | null>(null);
   const statusPollRef = useRef<Promise<void> | null>(null);
+  const fullRefreshRef = useRef<Promise<void> | null>(null);
+  const lastFullRefreshRef = useRef(Date.now());
+  const workRevisionRef = useRef(0);
+  const refreshingActiveRef = useRef(false);
   const statusesRef = useRef<Record<string, RepoStatus>>({});
   const activePathRef = useRef<string | null>(null);
   const selectedPathsRef = useRef<string[]>([]);
@@ -289,6 +294,7 @@ export function useWorkspace() {
 
   const beginWork = (action: string) => {
     interactionEpoch.current += 1;
+    workRevisionRef.current += 1;
     busyRef.current = true;
     setBusyAction(action);
   };
@@ -919,6 +925,8 @@ export function useWorkspace() {
 
   const refresh = async () => {
     if (rootPathsRef.current.length > 0) {
+      lastFullRefreshRef.current = Date.now();
+      workRevisionRef.current += 1;
       await reloadTrees(rootPathsRef.current, false, true);
       setDetailToken((token) => token + 1);
       void loadPrCounts(repoPathsRef.current);
@@ -1007,6 +1015,7 @@ export function useWorkspace() {
 
   const checkRef = useRef(checkForChanges);
   checkRef.current = checkForChanges;
+  const fullRefreshRunRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
     const down = () => {
@@ -1018,6 +1027,9 @@ export function useWorkspace() {
     const tick = () => {
       if (!document.hidden && pointerDownRef.current === 0) {
         void checkRef.current();
+        if (Date.now() - lastFullRefreshRef.current >= FULL_REFRESH_INTERVAL_MS) {
+          void fullRefreshRunRef.current();
+        }
       }
     };
     const timer = window.setInterval(tick, CHECK_INTERVAL_MS);
@@ -1241,6 +1253,7 @@ export function useWorkspace() {
 
   const refreshRepo = async (repo: string) => {
     interactionEpoch.current += 1;
+    workRevisionRef.current += 1;
     const rows = await repoStatuses([repo]);
     setStatuses((current) => {
       const next = { ...current };
@@ -1274,6 +1287,59 @@ export function useWorkspace() {
       return next;
     });
   }, []);
+
+  /**
+   * Re-scan the open folders and fetch every repository in the background. Waits for a quiet moment instead
+   * of interrupting work, and drops its statuses when an action changed a repository while it was fetching.
+   */
+  const fullRefresh = useCallback(async () => {
+    if (
+      fullRefreshRef.current ||
+      document.hidden ||
+      navigator.onLine === false ||
+      pointerDownRef.current > 0 ||
+      !gitReadyRef.current ||
+      busyRef.current ||
+      refreshingActiveRef.current ||
+      discoveringRef.current ||
+      scanRef.current
+    ) {
+      return;
+    }
+    const roots = rootPathsRef.current;
+    if (roots.length === 0) {
+      return;
+    }
+    lastFullRefreshRef.current = Date.now();
+
+    const run = (async () => {
+      const paths = await reloadTrees(roots, true);
+      if (paths.length === 0 || !samePaths(roots, rootPathsRef.current)) {
+        return;
+      }
+      const revision = workRevisionRef.current;
+      let rows: RepoStatus[];
+      try {
+        rows = await repoStatuses(paths, true);
+      } catch {
+        return;
+      }
+      if (workRevisionRef.current === revision && samePaths(paths, repoPathsRef.current)) {
+        setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
+      }
+      void loadPrCounts(paths);
+    })();
+
+    fullRefreshRef.current = run;
+    try {
+      await run;
+    } finally {
+      if (fullRefreshRef.current === run) {
+        fullRefreshRef.current = null;
+      }
+    }
+  }, [loadPrCounts, reloadTrees]);
+  fullRefreshRunRef.current = fullRefresh;
 
   const repoPathsKey = repoPaths.join("\u0000");
   useEffect(() => {
@@ -1324,9 +1390,11 @@ export function useWorkspace() {
       return;
     }
     void loadPrCounts([repo]);
+    refreshingActiveRef.current = true;
     setRefreshingPath(repo);
     setError(null);
     interactionEpoch.current += 1;
+    workRevisionRef.current += 1;
     const epoch = interactionEpoch.current;
     try {
       const [statusResult, diffResult, stashResult] = await Promise.allSettled([
@@ -1365,6 +1433,7 @@ export function useWorkspace() {
       }
       void loadHistory(repo);
     } finally {
+      refreshingActiveRef.current = false;
       setRefreshingPath((current) => (current !== null && pathEquals(current, repo) ? null : current));
     }
   };

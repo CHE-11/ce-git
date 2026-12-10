@@ -5,6 +5,7 @@ mod dev_feedback;
 mod editor;
 mod files;
 mod git;
+mod programs;
 mod security;
 mod terminal;
 mod update;
@@ -510,6 +511,16 @@ async fn drag_folder(app: tauri::AppHandle, window: tauri::Window, path: String)
         let _ = tx.send(result);
     }).map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn list_launch_programs() -> Result<Vec<programs::LaunchProgram>, String> {
+    Ok(spawn_git(programs::list_launch_programs).await?)
+}
+
+#[tauri::command]
+async fn launch_program_icon(path: String) -> Result<String, String> {
+    Ok(spawn_git(move || programs::launch_program_icon(&path)).await?)
 }
 
 #[tauri::command]
@@ -1092,6 +1103,8 @@ pub fn run() {
             batch_commit,
             publish_repo,
             publish_gist,
+            list_launch_programs,
+            launch_program_icon,
             open_in_editor,
             open_merge_in_editor,
             finish_merge,

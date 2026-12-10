@@ -673,7 +673,9 @@ pub fn open_in_command(app: &AppHandle, id: &str) -> Result<String, String> {
             .iter()
             .find(|command| command.id == id)
             .map(|command| command.command.clone())
-            .ok_or_else(|| "That Open In entry isn't saved. Save the settings and try again.".into())
+            .ok_or_else(|| {
+                "That Open In entry isn't saved. Save the settings and try again.".into()
+            })
     })
 }
 
@@ -1634,7 +1636,11 @@ mod tests {
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("ce-git.json");
 
-        std::fs::write(&path, br#"{"defaultEditor":"cursor","menuEditors":["code"]}"#).unwrap();
+        std::fs::write(
+            &path,
+            br#"{"defaultEditor":"cursor","menuEditors":["code"]}"#,
+        )
+        .unwrap();
         let old = super::read_portable_file(&path).unwrap().normalize();
         assert!(old.open_in_commands.is_empty());
         assert_eq!(old.default_editor, "cursor");
@@ -1664,8 +1670,11 @@ mod tests {
         agent_default.default_editor = "claude".into();
         assert_eq!(agent_default.normalize().default_editor, "default");
 
-        std::fs::write(&path, br#"{"openInCommands":{},"menuEditors":[1],"defaultEditor":2}"#)
-            .unwrap();
+        std::fs::write(
+            &path,
+            br#"{"openInCommands":{},"menuEditors":[1],"defaultEditor":2}"#,
+        )
+        .unwrap();
         let loose = super::read_portable_file(&path).unwrap().normalize();
         assert!(loose.open_in_commands.is_empty());
         assert_eq!(loose.default_editor, "default");

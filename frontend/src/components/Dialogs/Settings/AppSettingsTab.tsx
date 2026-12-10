@@ -23,6 +23,7 @@ import { fileManagerLabel } from "../../../lib/changes";
 import type { TreeStyle } from "../../../lib/tree-style";
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../../../lib/zoom";
 import { Button } from "../../Button";
+import { OpenInProgramCombo, useLaunchPrograms } from "./OpenInProgramCombo";
 
 type AppSettingsTabProps = {
   busy: boolean;
@@ -97,6 +98,7 @@ export function AppSettingsTab({
   const themeStylesheet = themeStylesheetPath(folder);
   const revealLabel = fileManagerLabel();
   const groups = editorGroups();
+  const launchPrograms = useLaunchPrograms();
 
   return (
     <>
@@ -261,7 +263,7 @@ export function AppSettingsTab({
               </div>
               {openInCommands.length === 0 ? (
                 <p id="app-settings-open-in-custom-empty" className="text-xs text-zinc-500">
-                  Add a name and an argument to open folders and files with any other program.
+                  Add a program from this computer, or a custom command, to open folders and files with it.
                 </p>
               ) : (
                 <div id="app-settings-open-in-custom-list" className="flex flex-col gap-1">
@@ -297,16 +299,23 @@ export function AppSettingsTab({
                           onChange={(event) => onOpenInCommandChange(id, { label: event.target.value })}
                           className="h-7 w-36 shrink-0 rounded-md border border-zinc-700 bg-zinc-950 px-2 text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50"
                         />
-                        <input
-                          id={`app-settings-editor-${id}-command`}
-                          value={command.command}
+                        <OpenInProgramCombo
+                          id={`app-settings-editor-${id}-program`}
+                          command={command.command}
+                          programs={launchPrograms.programs}
+                          loading={launchPrograms.loading}
+                          error={launchPrograms.error}
                           disabled={busy}
-                          spellCheck={false}
-                          autoComplete="off"
-                          placeholder={`wezterm start --cwd ${OPEN_IN_PATH_TOKEN}`}
-                          aria-label={`Custom entry ${index + 1} argument`}
-                          onChange={(event) => onOpenInCommandChange(id, { command: event.target.value })}
-                          className="h-7 min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-2 font-mono text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50"
+                          onPick={(program) => {
+                            const current = launchPrograms.programs.find((item) => item.command.trim() === command.command.trim());
+                            const name = command.label.trim();
+                            const patch: Partial<Pick<OpenInCommand, "label" | "command">> = { command: program.command };
+                            if (!name || (current && name === current.name)) {
+                              patch.label = program.name.trim().slice(0, 80);
+                            }
+                            onOpenInCommandChange(id, patch);
+                          }}
+                          onCommand={(value) => onOpenInCommandChange(id, { command: value })}
                         />
                         <MenuToggle
                           id={`app-settings-editor-${id}`}
@@ -334,8 +343,8 @@ export function AppSettingsTab({
                 </div>
               )}
               <p id="app-settings-open-in-custom-hint" className="mt-2 text-xs leading-5 text-zinc-500">
-                Argument is the program and its arguments. {OPEN_IN_PATH_TOKEN} is replaced with the folder or file. Without it, the path is added at
-                the end. Quote a program path that has spaces.
+                Pick an installed program, browse for one, or choose Custom command and type the program and its arguments. {OPEN_IN_PATH_TOKEN} is
+                replaced with the folder or file. Without it, the path is added at the end.
               </p>
             </div>
           </div>

@@ -164,7 +164,7 @@ fn parse_name_status(output: &str) -> Vec<FileChange> {
 
 pub fn collect_ai_context(path: &Path) -> Result<String, String> {
     ensure_repo(path)?;
-    let porcelain = git(path, &["status", "--porcelain=v1", "-uall"])?;
+    let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
     let files = parse_porcelain(&porcelain);
     if files.is_empty() {
         return Err("Nothing to commit".into());
@@ -185,11 +185,11 @@ struct AiExcerpt {
 }
 
 fn working_numstat(path: &Path) -> String {
-    match git(path, &["diff", "--numstat", "HEAD"]) {
+    match git_read(path, &["diff", "--numstat", "HEAD"]) {
         Ok(stat) => stat,
         Err(_) => {
-            let staged = git(path, &["diff", "--numstat", "--cached"]).unwrap_or_default();
-            let unstaged = git(path, &["diff", "--numstat"]).unwrap_or_default();
+            let staged = git_read(path, &["diff", "--numstat", "--cached"]).unwrap_or_default();
+            let unstaged = git_read(path, &["diff", "--numstat"]).unwrap_or_default();
             format!("{staged}{unstaged}")
         }
     }
@@ -530,7 +530,7 @@ fn allocate_budget(lengths: &[usize], budget: usize) -> Vec<usize> {
 }
 
 fn change_summary(path: &Path, limit: usize) -> Result<(Vec<FileChange>, String, bool), String> {
-    let porcelain = git(path, &["status", "--porcelain=v1", "-uall"])?;
+    let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
     let files = parse_porcelain(&porcelain);
     let mut patch = working_diff(path);
     append_untracked(path, &porcelain, &mut patch);
@@ -542,14 +542,22 @@ fn change_summary(path: &Path, limit: usize) -> Result<(Vec<FileChange>, String,
 }
 
 fn working_diff(path: &Path) -> String {
-    match git(path, &["diff", "HEAD"]) {
+    match git_read(path, &["diff", "HEAD"]) {
         Ok(diff) => diff,
         Err(_) => {
-            let staged = git(path, &["diff", "--cached"]).unwrap_or_default();
-            let unstaged = git(path, &["diff"]).unwrap_or_default();
+            let staged = git_read(path, &["diff", "--cached"]).unwrap_or_default();
+            let unstaged = git_read(path, &["diff"]).unwrap_or_default();
             format!("{staged}{unstaged}")
         }
     }
+}
+
+/// A read of the worktree. Skips the optional index lock so a refresh can fetch at the same time.
+fn git_read(path: &Path, args: &[&str]) -> Result<String, String> {
+    let mut command = Vec::with_capacity(args.len() + 1);
+    command.push("--no-optional-locks");
+    command.extend_from_slice(args);
+    git(path, &command)
 }
 
 #[derive(Debug, Clone, Serialize)]

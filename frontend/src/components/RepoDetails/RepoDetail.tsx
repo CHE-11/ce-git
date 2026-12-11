@@ -596,6 +596,7 @@ export function RepoDetail({
             selectedPrompt={selectedPrompt}
             dirty={status?.dirty ?? false}
             busy={busy}
+            refreshing={refreshing}
             generating={generating}
             openaiReady={openaiReady}
             onChange={onCommitMessage}

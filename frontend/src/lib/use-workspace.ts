@@ -1872,7 +1872,6 @@ export function useWorkspace() {
     const token = (generateTokenRef.current[key] ?? 0) + 1;
     generateTokenRef.current[key] = token;
     const rev = draftRevRef.current[key] ?? 0;
-    interactionEpoch.current += 1;
     setGeneratingPaths((current) => (current.includes(key) ? current : [...current, key]));
     setError(null);
     const stillCurrent = () => generateEpochRef.current === epoch && generateTokenRef.current[key] === token;

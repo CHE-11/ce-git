@@ -11,6 +11,8 @@ type CommitBoxProps = {
   selectedPrompt: number;
   dirty: boolean;
   busy: boolean;
+  /** Remote refresh is in progress. The working tree can still be drafted. */
+  refreshing?: boolean;
   generating: boolean;
   openaiReady: boolean | null;
   onChange: (message: string) => void;
@@ -42,6 +44,7 @@ export function CommitBox({
   selectedPrompt,
   dirty,
   busy,
+  refreshing = false,
   generating,
   openaiReady,
   onChange,
@@ -228,7 +231,7 @@ export function CommitBox({
         <Button id="clear-commit" onClick={onClearCommit} disabled={locked || generating || message.trim().length === 0}>
           <EraserIcon id="clear-commit-icon" className="size-4" />
         </Button>
-        <Button id="generate-commit" onClick={onGenerate} disabled={!dirty || busy || generating}>
+        <Button id="generate-commit" onClick={onGenerate} disabled={generating || busy || (!dirty && !refreshing)}>
           <Sparkles id="generate-commit-icon" className="size-4" />
           <span id="generate-commit-label">{generating ? "Generating…" : "Generate with AI"}</span>
         </Button>

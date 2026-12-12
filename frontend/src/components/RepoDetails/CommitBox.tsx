@@ -13,6 +13,8 @@ type CommitBoxProps = {
   busy: boolean;
   /** Remote refresh is in progress. The working tree can still be drafted. */
   refreshing?: boolean;
+  /** This repo's changes are still loading, so a clean status is not final. */
+  pending?: boolean;
   generating: boolean;
   openaiReady: boolean | null;
   onChange: (message: string) => void;
@@ -45,6 +47,7 @@ export function CommitBox({
   dirty,
   busy,
   refreshing = false,
+  pending = false,
   generating,
   openaiReady,
   onChange,
@@ -69,6 +72,7 @@ export function CommitBox({
     setPrefilled(null);
   }
 
+  const draftable = dirty || refreshing || pending;
   const amendBlocked = !headCommit ? "Make a commit first." : headCommit.pushed ? PUSHED_REASON : null;
   const uncommitBlocked = !headCommit
     ? "Make a commit first."
@@ -158,7 +162,7 @@ export function CommitBox({
         id="commit-message"
         value={message}
         onChange={(event) => onChange(event.target.value)}
-        placeholder={amending ? "Message for the last commit" : dirty ? "type: summary" : "Working tree clean"}
+        placeholder={amending ? "Message for the last commit" : draftable ? "type: summary" : "Working tree clean"}
         rows={2}
         className="w-full resize-none rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-sky-600"
       />
@@ -169,7 +173,7 @@ export function CommitBox({
         id="commit-description"
         value={description}
         onChange={(event) => onDescription(event.target.value)}
-        placeholder={amending || dirty ? "What changed and why" : "Working tree clean"}
+        placeholder={amending || draftable ? "What changed and why" : "Working tree clean"}
         rows={4}
         className="w-full resize-none rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-sky-600"
       />
@@ -231,9 +235,9 @@ export function CommitBox({
         <Button id="clear-commit" onClick={onClearCommit} disabled={locked || generating || message.trim().length === 0}>
           <EraserIcon id="clear-commit-icon" className="size-4" />
         </Button>
-        <Button id="generate-commit" onClick={onGenerate} disabled={generating || busy || (!dirty && !refreshing)}>
+        <Button id="generate-commit" onClick={onGenerate} disabled={generating || busy || !draftable}>
           <Sparkles id="generate-commit-icon" className="size-4" />
-          <span id="generate-commit-label">{generating ? "Generating…" : "Generate with AI"}</span>
+          <span id="generate-commit-label">{generating ? "Generating…" : "Generate"}</span>
         </Button>
         <Button id="commit-button" variant="primary" type="submit" disabled={locked || message.trim().length === 0} className="bg-emerald-600 hover:bg-emerald-500">
           <span id="commit-button-label">{amending ? "Update last commit" : "Commit"}</span>

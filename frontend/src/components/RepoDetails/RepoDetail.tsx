@@ -594,9 +594,10 @@ export function RepoDetail({
             description={commitDescription}
             prompts={commitPrompts}
             selectedPrompt={selectedPrompt}
-            dirty={status?.dirty ?? false}
+            dirty={(status?.dirty ?? false) || files.length > 0}
             busy={busy}
             refreshing={refreshing}
+            pending={diffLoading && !diff}
             generating={generating}
             openaiReady={openaiReady}
             onChange={onCommitMessage}

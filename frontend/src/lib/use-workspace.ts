@@ -74,7 +74,7 @@ type SelectMode = "replace" | "toggle" | "range";
 const VERBOSITY_KEY = "ce-git.commit-verbosity";
 const PROMPT_KEY = "ce-git.commit-prompt";
 const CHECK_INTERVAL_MS = 10_000;
-const FULL_REFRESH_INTERVAL_MS = 5 * 60_000;
+const FULL_REFRESH_INTERVAL_MS = 60_000;
 
 function readPromptSlot(): number {
   try {
@@ -1302,7 +1302,8 @@ export function useWorkspace() {
       busyRef.current ||
       refreshingActiveRef.current ||
       discoveringRef.current ||
-      scanRef.current
+      scanRef.current ||
+      statusPollRef.current
     ) {
       return;
     }

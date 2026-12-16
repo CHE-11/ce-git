@@ -1177,16 +1177,23 @@ export function useWorkspace() {
   };
 
   const removeRepo = async (path: string) => {
-    if (trees.length === 0 || removedRef.current.some((item) => pathEquals(item, path))) {
-      return;
-    }
     const node = findTreeNode(sourceTreesRef.current, path);
-    const hideContents = node?.kind === "folder";
-    if (hideContents && rootPathsRef.current.some((root) => pathEquals(root, path))) {
+    if (!node) {
       return;
     }
+    const hideContents = node.kind === "folder";
     setError(null);
     try {
+      const roots = rootPathsRef.current;
+      if (hideContents && roots.some((root) => pathEquals(root, path))) {
+        const remaining = roots.filter((root) => !pathEquals(root, path));
+        await persistRoots(remaining);
+        await reloadTrees(remaining);
+        return;
+      }
+      if (removedRef.current.some((item) => pathEquals(item, path))) {
+        return;
+      }
       const nextRemoved = [...removedRef.current, path];
       await persistRemoved(nextRemoved);
       const nextSource = sourceTreesRef.current.map((node) => hideRemovedRepos(node, nextRemoved));

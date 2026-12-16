@@ -1,4 +1,4 @@
-import { CloudDownload, Copy, EyeOff, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2, Undo2 } from "lucide-react";
+import { CloudDownload, Copy, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TreeNode, UndoSummary } from "../../../../types/git";
 import { fileManagerLabel } from "../../lib/changes";
@@ -68,8 +68,6 @@ export function TreeContextMenu({
     };
   }, [isRepo, node.path]);
   const isRoot = rootPaths.some((root) => pathEquals(node.path, root));
-  const canHideFolder = !isRepo && !isRoot;
-  const showManage = isRepo || canHideFolder || removedCount > 0;
   const editors = editorsForMenu(menuEditors);
   const fileEditors = editorsForMenu(menuEditors, "file");
 
@@ -185,7 +183,7 @@ export function TreeContextMenu({
         </>
       ) : null}
 
-      {showManage ? <ContextMenuSeparator id="tree-context-separator-manage" /> : null}
+      <ContextMenuSeparator id="tree-context-separator-manage" />
       {isRepo ? (
         <ContextMenuItem
           id="tree-context-remove"
@@ -195,17 +193,16 @@ export function TreeContextMenu({
           disabled={actionsDisabled}
           onClick={onRemove}
         />
-      ) : null}
-      {canHideFolder ? (
+      ) : (
         <ContextMenuItem
           id="tree-context-hide-folder"
-          icon={<EyeOff id="tree-context-hide-folder-glyph" aria-hidden="true" />}
-          label="Hide folder"
-          title="Hide this folder and everything inside it. Files stay on disk."
+          icon={<FolderMinus id="tree-context-hide-folder-glyph" aria-hidden="true" />}
+          label="Remove folder"
+          title="Remove this folder and its contents from the tree. Files stay on disk."
           disabled={actionsDisabled}
           onClick={onRemove}
         />
-      ) : null}
+      )}
       {removedCount > 0 ? (
         <ContextMenuItem
           id="tree-context-restore"

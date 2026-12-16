@@ -800,11 +800,7 @@ export function RepoTree({
                     : "remove-repo-dialog"
               }
               title={
-                pending.kind === "delete"
-                  ? `Delete ${pending.node.name}`
-                  : pending.node.kind === "folder"
-                    ? `Hide ${pending.node.name}`
-                    : `Remove ${pending.node.name}`
+                pending.kind === "delete" ? `Delete ${pending.node.name}` : `Remove ${pending.node.name}`
               }
               open
               onClose={() => setPending(null)}
@@ -839,10 +835,12 @@ export function RepoTree({
               ) : pending.node.kind === "folder" ? (
                 <>
                   <p id="hide-folder-copy" className="text-sm text-zinc-300">
-                    Hide this folder from the list, including every folder and repository inside it. Nothing is deleted.
+                    Remove this folder and all its subfolders and repositories from the tree. Nothing is deleted.
                   </p>
                   <p id="hide-folder-restore" className="mt-2 text-sm text-zinc-400">
-                    Right-click the tree and choose Restore hidden items to show it again.
+                    {rootPaths.some((root) => pathEquals(root, pending.node.path))
+                      ? "Use Add folder to open it again."
+                      : "Choose Restore hidden items to show it again."}
                   </p>
                   <p id="hide-folder-path" className="mt-2 break-all font-mono text-xs text-zinc-500">
                     {pending.node.path}
@@ -861,7 +859,7 @@ export function RepoTree({
                         onRemoveRepo(path);
                       }}
                     >
-                      <span id="hide-folder-confirm-label">Hide folder</span>
+                      <span id="hide-folder-confirm-label">Remove folder</span>
                     </Button>
                   </div>
                 </>

@@ -9,10 +9,6 @@ function rowPadding(depth: number) {
   return depth === 0 ? 8 : 8 + depth * 14 - 18;
 }
 
-function guideLeft(depth: number) {
-  return rowPadding(depth + 1) + 8;
-}
-
 type RepoTreeNodeProps = {
   node: TreeNode;
   depth: number;
@@ -70,7 +66,7 @@ export function RepoTreeNode({
   const openPrs = isRepo ? (prCounts?.[node.path]?.open ?? 0) : 0;
   const active = node.path === activePath;
   const rootLockedOpen = depth === 0 && !allowRootCollapse;
-  const showGuide = folderIndicator && !rootLockedOpen;
+  const showGuide = folderIndicator && depth > 0;
   const expanded = rootLockedOpen || !collapsed[node.path];
   const hasChildren = node.children.length > 0;
   const canToggle = hasChildren && !rootLockedOpen;
@@ -314,7 +310,7 @@ export function RepoTreeNode({
               aria-hidden="true"
               className={cn("pointer-events-none absolute top-0 bottom-0 z-10 w-px", folderVar ? "opacity-80" : "bg-zinc-600")}
               style={{
-                left: guideLeft(depth),
+                left: rowPadding(depth) + 8,
                 ...(folderVar ? { backgroundColor: "var(--tree-folder)" } : {}),
               }}
             />

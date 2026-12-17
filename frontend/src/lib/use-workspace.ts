@@ -54,7 +54,7 @@ import {
   repoStatuses,
 } from "./git-client";
 import { withDefaultPrompts } from "./commit-prompts";
-import { baseName, collectRepos, containingRoot, findTreeNode, hiddenTreeItems, hideIgnoredFolders, hideRemovedRepos, messageOf, normalizePath, pathEquals, pathIsInside, pickedFolderPath } from "./tree";
+import { baseName, collectRepos, containingRoot, hideIgnoredFolders, messageOf, normalizePath, pathEquals, pathIsInside, pickedFolderPath } from "./tree";
 import { applyUserThemeCss, publishAppearance } from "./appearance";
 import {
   publishDefaultEditor,
@@ -229,7 +229,6 @@ export function useWorkspace() {
   const [pushPaths, setPushPaths] = useState<string[] | null>(null);
   const [pullDialogOpen, setPullDialogOpen] = useState(false);
   const [pushDialogOpen, setPushDialogOpen] = useState(false);
-  const [removedRepos, setRemovedRepos] = useState<string[]>([]);
   const [toolbarLabels, setToolbarLabels] = useState(readToolbarLabels);
   const [treeStyle, setTreeStyle] = useState<TreeStyle>(readTreeStyle);
   const [defaultEditor, setDefaultEditor] = useState(readDefaultEditor);
@@ -240,11 +239,7 @@ export function useWorkspace() {
   const sharedRef = useRef(false);
   const zoomRef = useRef(readZoom());
   const rootPathsRef = useRef<string[]>([]);
-  const removedRef = useRef<string[]>([]);
   const sourceTreesRef = useRef<TreeNode[]>([]);
-  const discoveredTreesRef = useRef<TreeNode[]>([]);
-  const discoveredKeyRef = useRef("");
-  const [discoveredToken, setDiscoveredToken] = useState(0);
   const folderIgnoreRef = useRef("");
   const anchorRef = useRef<string | null>(null);
   const repoPathsRef = useRef<string[]>([]);
@@ -282,10 +277,6 @@ export function useWorkspace() {
   const aiRunRef = useRef(0);
 
   const repos = useMemo(() => trees.flatMap((node) => collectRepos(node)), [trees]);
-  const hiddenItems = useMemo(
-    () => hiddenTreeItems(discoveredTreesRef.current, removedRepos, rootPaths),
-    [removedRepos, rootPaths, trees, discoveredToken],
-  );
   const repoPaths = useMemo(() => repos.map((repo) => repo.path), [repos]);
 
   useEffect(() => {
@@ -413,8 +404,6 @@ export function useWorkspace() {
       const run = (async () => {
         interactionEpoch.current += 1;
         if (roots.length === 0) {
-          discoveredTreesRef.current = [];
-          discoveredKeyRef.current = "";
           sourceTreesRef.current = [];
           setTrees([]);
           setStatuses({});
@@ -452,14 +441,7 @@ export function useWorkspace() {
             setError((current) => (current === previous ? null : current));
           }
           const discovered = results.flatMap((result) => (result.tree ? [result.tree] : []));
-          discoveredTreesRef.current = discovered;
-          const discoveredKey = discovered.map(treeKey).join("\u0002");
-          if (discoveredKey !== discoveredKeyRef.current) {
-            discoveredKeyRef.current = discoveredKey;
-            setDiscoveredToken((token) => token + 1);
-          }
-          const nextTrees = discovered.map((node) => hideRemovedRepos(node, removedRef.current));
-          const foundPaths = quiet && sameTrees(sourceTreesRef.current, nextTrees) ? repoPathsRef.current : applyVisibleTrees(nextTrees);
+          const foundPaths = quiet && sameTrees(sourceTreesRef.current, discovered) ? repoPathsRef.current : applyVisibleTrees(discovered);
           await loadStatuses(foundPaths, quiet, fetchRemote);
           return foundPaths;
         } catch (caught) {
@@ -541,17 +523,14 @@ export function useWorkspace() {
       }
 
       const roots = settings.rootPaths.filter((path) => path.trim().length > 0);
-      const removed = settings.removedRepos.filter((path) => path.trim().length > 0);
       if (source === "startup") {
         const opened = settings.lastOpenedRepo.trim();
         lastOpenedRef.current = opened || null;
         restoreLastOpenedRef.current = true;
       }
-      const changed = source === "startup" || !samePaths(rootPathsRef.current, roots) || !samePaths(removedRef.current, removed);
+      const changed = source === "startup" || !samePaths(rootPathsRef.current, roots);
       rootPathsRef.current = roots;
-      removedRef.current = removed;
       setRootPaths(roots);
-      setRemovedRepos(removed);
       if (!changed) {
         if (ignoreChanged) {
           const paths = applyVisibleTrees(sourceTreesRef.current);
@@ -1127,12 +1106,6 @@ export function useWorkspace() {
     setDiffLoading(false);
   };
 
-  const persistRemoved = async (paths: string[]) => {
-    await patchAppSettings({ removedRepos: paths });
-    removedRef.current = paths;
-    setRemovedRepos(paths);
-  };
-
   const openInEditor = async (path: string, editor: EditorId = "default") => {
     setError(null);
     try {
@@ -1176,58 +1149,17 @@ export function useWorkspace() {
     }
   };
 
-  const removeRepo = async (path: string) => {
-    const node = findTreeNode(sourceTreesRef.current, path);
-    if (!node) {
-      return;
-    }
-    const hideContents = node.kind === "folder";
+  const closeRoot = async (path: string) => {
     setError(null);
     try {
       const roots = rootPathsRef.current;
-      if (hideContents && roots.some((root) => pathEquals(root, path))) {
+      if (roots.some((root) => pathEquals(root, path))) {
         const remaining = roots.filter((root) => !pathEquals(root, path));
         await persistRoots(remaining);
         await reloadTrees(remaining);
-        return;
       }
-      if (removedRef.current.some((item) => pathEquals(item, path))) {
-        return;
-      }
-      const nextRemoved = [...removedRef.current, path];
-      await persistRemoved(nextRemoved);
-      const nextSource = sourceTreesRef.current.map((node) => hideRemovedRepos(node, nextRemoved));
-      applyVisibleTrees(nextSource);
-      setStatuses((current) => {
-        const next = { ...current };
-        let changed = false;
-        for (const key of Object.keys(next)) {
-          if (pathEquals(key, path) || (hideContents && pathIsInside(path, key))) {
-            delete next[key];
-            changed = true;
-          }
-        }
-        return changed ? next : current;
-      });
     } catch (caught) {
       setError(messageOf(caught));
-    }
-  };
-
-  const restoreRemoved = async (paths: string[]) => {
-    const roots = rootPathsRef.current;
-    if (roots.length === 0 || paths.length === 0) {
-      return false;
-    }
-    setError(null);
-    try {
-      const next = removedRef.current.filter((path) => !paths.some((item) => pathEquals(item, path)));
-      await persistRemoved(next);
-      await reloadTrees(roots);
-      return true;
-    } catch (caught) {
-      setError(messageOf(caught));
-      return false;
     }
   };
 
@@ -1246,10 +1178,6 @@ export function useWorkspace() {
     setError(null);
     try {
       await deleteFolderOnDisk(owner, path);
-      const next = removedRef.current.filter((item) => !pathEquals(item, path) && !pathIsInside(path, item));
-      if (next.length !== removedRef.current.length) {
-        await persistRemoved(next);
-      }
       await reloadTrees(roots);
     } catch (caught) {
       setError(messageOf(caught));
@@ -2197,14 +2125,11 @@ export function useWorkspace() {
     selectRepo,
     selectRepos,
     clearSelection,
-    removedRepos,
-    hiddenItems,
     openInEditor,
     openInTerminal,
     openSecurityScript,
     revealInExplorer,
-    removeRepo,
-    restoreRemoved,
+    closeRoot,
     deleteFolder,
     discardChanges,
     ignoreChanges,

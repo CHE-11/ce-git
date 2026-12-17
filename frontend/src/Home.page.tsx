@@ -14,7 +14,6 @@ import { DirtyWorkDialog } from "./components/Dialogs/DirtyWorkDialog";
 import { InternetDownBar } from "./components/InternetDownBar";
 import { GitPullConfirmationDialog } from "./components/Dialogs/GitPullConfirmationDialog";
 import { GitPushConfirmationDialog } from "./components/Dialogs/GitPushConfirmationDialog";
-import { RestoreDialog } from "./components/Dialogs/RestoreDialog";
 import { FileExplorer } from "./components/FileExplorer/FileExplorer";
 import { RepoDetail } from "./components/RepoDetails/RepoDetail";
 import { SecurityPanel } from "./components/Security/SecurityPanel";
@@ -45,7 +44,6 @@ export function HomePage() {
   const [treeFilter, setTreeFilter] = useState<RepoTreeFilter | null>(null);
   const [pendingAction, setPendingAction] = useState<"clear" | null>(null);
   const [commandsOpen, setCommandsOpen] = useState(false);
-  const [restoreOpen, setRestoreOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const [securityPlanToken, setSecurityPlanToken] = useState(0);
@@ -88,7 +86,6 @@ export function HomePage() {
       cloneGist: cloneGistOpen,
       advancedSearch: advancedSearchOpen,
       commands: commandsOpen,
-      restore: restoreOpen,
       graph: graphOpen,
       pullRequests: prsOpen,
       createPullRequest: createPrRepo,
@@ -266,14 +263,6 @@ export function HomePage() {
       keywords: "drafts",
       disabled: busy,
       run: () => setPendingAction("clear"),
-    },
-    {
-      id: "restore-removed",
-      label: "Restore hidden folders and repositories",
-      group: "Workspace",
-      keywords: "undo hide folder",
-      disabled: busy || workspace.hiddenItems.length === 0,
-      run: () => setRestoreOpen(true),
     },
     {
       id: "pull-all",
@@ -532,15 +521,13 @@ export function HomePage() {
             setExplorerPath(path);
           }}
           busy={busy}
-          removedRepos={workspace.removedRepos}
           menuEditors={workspace.menuEditors}
           onOpenInEditor={(path, editor) => void workspace.openInEditor(path, editor)}
           onOpenGitignore={(path, editor) => void workspace.openChange(path, ".gitignore", fileOpenMode(editor))}
           onOpenInTerminal={(path) => void workspace.openInTerminal(path)}
           onRevealInExplorer={(path) => void workspace.revealInExplorer(path)}
-          onRemoveRepo={(path) => void workspace.removeRepo(path)}
+          onCloseRoot={(path) => void workspace.closeRoot(path)}
           onDeleteFolder={(path) => void workspace.deleteFolder(path)}
-          onRestoreRemoved={() => setRestoreOpen(true)}
           onMatchRemote={openMatchRemote}
           onUndoLast={(path) => void workspace.undoLast(path)}
           filter={treeFilter}
@@ -890,13 +877,6 @@ export function HomePage() {
         onConfirm={workspace.confirmPush}
       />
 
-      <RestoreDialog
-        open={restoreOpen}
-        items={workspace.hiddenItems}
-        onClose={() => setRestoreOpen(false)}
-        onRestore={workspace.restoreRemoved}
-      />
-      
       <ActionConfirmDialog
         id="clear-commits-dialog"
         title="Clear commit messages"

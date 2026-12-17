@@ -18,7 +18,6 @@ export type DevDialogs = {
   cloneGist: boolean;
   advancedSearch: boolean;
   commands: boolean;
-  restore: boolean;
   graph: boolean;
   pullRequests: boolean;
   createPullRequest: string | null;

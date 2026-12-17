@@ -1,4 +1,4 @@
-import { CloudDownload, Copy, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2, Undo2 } from "lucide-react";
+import { CloudDownload, Copy, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { TreeNode, UndoSummary } from "../../../../types/git";
 import { fileManagerLabel } from "../../lib/changes";
@@ -13,7 +13,6 @@ type TreeContextMenuProps = {
   x: number;
   y: number;
   rootPaths: string[];
-  removedCount: number;
   actionsDisabled: boolean;
   menuEditors: readonly string[];
   onOpen: (editor: EditorId) => void;
@@ -21,8 +20,7 @@ type TreeContextMenuProps = {
   onViewRepo: () => void;
   onOpenTerminal: () => void;
   onReveal: () => void;
-  onRemove: () => void;
-  onRestore: () => void;
+  onCloseRoot: () => void;
   onDelete: () => void;
   /** Upstream of the repo's current branch, such as `origin/main`. */
   upstream: string | null;
@@ -36,7 +34,6 @@ export function TreeContextMenu({
   x,
   y,
   rootPaths,
-  removedCount,
   actionsDisabled,
   menuEditors,
   onOpen,
@@ -44,8 +41,7 @@ export function TreeContextMenu({
   onViewRepo,
   onOpenTerminal,
   onReveal,
-  onRemove,
-  onRestore,
+  onCloseRoot,
   onDelete,
   upstream,
   onMatchRemote,
@@ -183,37 +179,16 @@ export function TreeContextMenu({
         </>
       ) : null}
 
-      <ContextMenuSeparator id="tree-context-separator-manage" />
-      {isRepo ? (
+      {isRoot && !isRepo ? (
         <ContextMenuItem
-          id="tree-context-remove"
-          icon={<FolderMinus id="tree-context-remove-glyph" aria-hidden="true" />}
-          label="Remove repo"
-          title="Hide this repository. Files stay on disk."
+          id="tree-context-close-root"
+          icon={<FolderMinus id="tree-context-close-root-glyph" aria-hidden="true" />}
+          label="Close folder"
+          title="Close this workspace folder. Files stay on disk."
           disabled={actionsDisabled}
-          onClick={onRemove}
-        />
-      ) : (
-        <ContextMenuItem
-          id="tree-context-hide-folder"
-          icon={<FolderMinus id="tree-context-hide-folder-glyph" aria-hidden="true" />}
-          label="Remove folder"
-          title="Remove this folder and its contents from the tree. Files stay on disk."
-          disabled={actionsDisabled}
-          onClick={onRemove}
-        />
-      )}
-      {removedCount > 0 ? (
-        <ContextMenuItem
-          id="tree-context-restore"
-          icon={<Undo2 id="tree-context-restore-glyph" aria-hidden="true" />}
-          label={`Restore hidden items (${removedCount})`}
-          title="Choose hidden folders and repositories to show again"
-          disabled={actionsDisabled}
-          onClick={onRestore}
+          onClick={onCloseRoot}
         />
       ) : null}
-
       <ContextMenuSeparator id="tree-context-separator-delete" />
 
       <ContextMenuItem

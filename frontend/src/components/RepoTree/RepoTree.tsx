@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import type { EditorId } from "../../lib/editors";
-import { countRemovedUnder, domId, filterRepoTree, hasNestedRepo, pathEquals, type RepoTreeFilter } from "../../lib/tree";
+import { domId, filterRepoTree, pathEquals, type RepoTreeFilter } from "../../lib/tree";
 import { folderColorMode, folderColorVars, type TreeStyle } from "../../lib/tree-style";
 import { Button } from "../Button";
 import { Dialog } from "../Dialogs/Dialog";
@@ -110,15 +110,13 @@ type RepoTreeProps = {
   onOpenBranch: (path: string) => void;
   onOpenPullRequests: (path: string) => void;
   busy: boolean;
-  removedRepos: string[];
   onOpenInEditor: (path: string, editor: EditorId) => void;
   onOpenGitignore: (path: string, editor: EditorId) => void;
   menuEditors: readonly EditorId[];
   onOpenInTerminal: (path: string) => void;
   onRevealInExplorer: (path: string) => void;
-  onRemoveRepo: (path: string) => void;
+  onCloseRoot: (path: string) => void;
   onDeleteFolder: (path: string) => void;
-  onRestoreRemoved: () => void;
   onMatchRemote: (path: string) => void;
   onUndoLast: (path: string) => void;
   onAddRoot: () => void;
@@ -228,7 +226,7 @@ type TreeMenu = {
 };
 
 type TreeAction = {
-  kind: "delete" | "remove";
+  kind: "delete" | "close";
   node: TreeNode;
 };
 
@@ -244,15 +242,13 @@ export function RepoTree({
   onOpenBranch,
   onOpenPullRequests,
   busy,
-  removedRepos,
   onOpenInEditor,
   onOpenGitignore,
   menuEditors,
   onOpenInTerminal,
   onRevealInExplorer,
-  onRemoveRepo,
+  onCloseRoot,
   onDeleteFolder,
-  onRestoreRemoved,
   onMatchRemote,
   onUndoLast,
   filter,
@@ -325,7 +321,6 @@ export function RepoTree({
     }
   }
   const allCollapsed = folderPaths.length > 0 && folderPaths.every((path) => collapsedView[path]);
-  const removedCount = countRemovedUnder(rootPaths, removedRepos);
   const summary = summarize(statuses);
   const pullRequestRepos = countReposWithPullRequests(trees, prCounts);
 
@@ -680,17 +675,6 @@ export function RepoTree({
             <p id="repo-tree-none" className="text-sm text-zinc-500">
               No git repositories under this folder.
             </p>
-            {removedCount > 0 ? (
-              <Button
-                id="restore-removed-button"
-                variant="ghost"
-                className="mt-3 h-7 px-2 text-xs"
-                onClick={onRestoreRemoved}
-                disabled={busy}
-              >
-                <span id="restore-removed-button-label">Restore hidden items ({removedCount})</span>
-              </Button>
-            ) : null}
           </div>
         )}
       </div>
@@ -732,7 +716,6 @@ export function RepoTree({
           x={menu.x}
           y={menu.y}
           rootPaths={rootPaths}
-          removedCount={removedCount}
           actionsDisabled={busy || discovering}
           menuEditors={menuEditors}
           onOpen={(editor) => {
@@ -760,13 +743,9 @@ export function RepoTree({
             setMenu(null);
             onRevealInExplorer(path);
           }}
-          onRemove={() => {
-            setPending({ kind: "remove", node: menu.node });
+          onCloseRoot={() => {
+            setPending({ kind: "close", node: menu.node });
             setMenu(null);
-          }}
-          onRestore={() => {
-            setMenu(null);
-            onRestoreRemoved();
           }}
           onDelete={() => {
             if (rootPaths.some((root) => pathEquals(menu.node.path, root))) {
@@ -792,15 +771,9 @@ export function RepoTree({
       {pending
         ? createPortal(
             <Dialog
-              id={
-                pending.kind === "delete"
-                  ? "delete-folder-dialog"
-                  : pending.node.kind === "folder"
-                    ? "hide-folder-dialog"
-                    : "remove-repo-dialog"
-              }
+              id={pending.kind === "delete" ? "delete-folder-dialog" : "close-root-dialog"}
               title={
-                pending.kind === "delete" ? `Delete ${pending.node.name}` : `Remove ${pending.node.name}`
+                pending.kind === "delete" ? `Delete ${pending.node.name}` : `Close ${pending.node.name}`
               }
               open
               onClose={() => setPending(null)}
@@ -832,68 +805,29 @@ export function RepoTree({
                     </Button>
                   </div>
                 </>
-              ) : pending.node.kind === "folder" ? (
-                <>
-                  <p id="hide-folder-copy" className="text-sm text-zinc-300">
-                    Remove this folder and all its subfolders and repositories from the tree. Nothing is deleted.
-                  </p>
-                  <p id="hide-folder-restore" className="mt-2 text-sm text-zinc-400">
-                    {rootPaths.some((root) => pathEquals(root, pending.node.path))
-                      ? "Use Add folder to open it again."
-                      : "Choose Restore hidden items to show it again."}
-                  </p>
-                  <p id="hide-folder-path" className="mt-2 break-all font-mono text-xs text-zinc-500">
-                    {pending.node.path}
-                  </p>
-                  <div id="hide-folder-actions" className="mt-4 flex justify-end gap-2">
-                    <Button id="hide-folder-cancel" variant="ghost" onClick={() => setPending(null)}>
-                      <span id="hide-folder-cancel-label">Cancel</span>
-                    </Button>
-                    <Button
-                      id="hide-folder-confirm"
-                      variant="primary"
-                      disabled={busy}
-                      onClick={() => {
-                        const path = pending.node.path;
-                        setPending(null);
-                        onRemoveRepo(path);
-                      }}
-                    >
-                      <span id="hide-folder-confirm-label">Remove folder</span>
-                    </Button>
-                  </div>
-                </>
               ) : (
                 <>
-                  <p id="remove-repo-copy" className="text-sm text-zinc-300">
-                    Remove this repository from the list. Nothing is deleted.
+                  <p id="close-root-copy" className="text-sm text-zinc-300">
+                    Close this workspace folder? Files stay on disk. Use Add folder to reopen it.
                   </p>
-                  {hasNestedRepo(pending.node) ? (
-                    <p id="remove-repo-nested" className="mt-2 text-sm text-zinc-400">
-                      Repositories nested inside it stay in the tree.
-                    </p>
-                  ) : null}
-                  <p id="remove-repo-restore" className="mt-2 text-sm text-zinc-400">
-                    Right-click the tree and choose Restore hidden items to show it again.
-                  </p>
-                  <p id="remove-repo-path" className="mt-2 break-all font-mono text-xs text-zinc-500">
+                  <p id="close-root-path" className="mt-2 break-all font-mono text-xs text-zinc-500">
                     {pending.node.path}
                   </p>
-                  <div id="remove-repo-actions" className="mt-4 flex justify-end gap-2">
-                    <Button id="remove-repo-cancel" variant="ghost" onClick={() => setPending(null)}>
-                      <span id="remove-repo-cancel-label">Cancel</span>
+                  <div id="close-root-actions" className="mt-4 flex justify-end gap-2">
+                    <Button id="close-root-cancel" variant="ghost" onClick={() => setPending(null)}>
+                      <span id="close-root-cancel-label">Cancel</span>
                     </Button>
                     <Button
-                      id="remove-repo-confirm"
+                      id="close-root-confirm"
                       variant="primary"
                       disabled={busy}
                       onClick={() => {
                         const path = pending.node.path;
                         setPending(null);
-                        onRemoveRepo(path);
+                        onCloseRoot(path);
                       }}
                     >
-                      <span id="remove-repo-confirm-label">Remove repo</span>
+                      <span id="close-root-confirm-label">Close folder</span>
                     </Button>
                   </div>
                 </>

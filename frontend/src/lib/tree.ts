@@ -25,18 +25,6 @@ export function containingRoot(roots: readonly string[], path: string) {
   return roots.find((root) => pathEquals(root, path) || pathIsInside(root, path)) ?? null;
 }
 
-export function countRemovedUnder(root: string | readonly string[] | null, removed: readonly string[]) {
-  const roots = typeof root === "string" ? [root] : root ? [...root] : [];
-  if (roots.length === 0) {
-    return 0;
-  }
-  return removed.filter((path) => roots.some((item) => pathEquals(path, item) || pathIsInside(item, path))).length;
-}
-
-export function hasNestedRepo(node: TreeNode): boolean {
-  return node.children.some((child) => child.kind === "repo" || hasNestedRepo(child));
-}
-
 const MAX_FOLDER_IGNORE_CHARS = 16 * 1024;
 
 export function folderIgnoreError(patternText: string) {
@@ -112,51 +100,6 @@ function pruneIgnored(node: TreeNode, patterns: readonly RegExp[]): TreeNode | n
   return { name: node.name, path: node.path, kind: node.kind, children };
 }
 
-export function hideRemovedRepos(tree: TreeNode, removed: readonly string[]): TreeNode {
-  if (removed.length === 0) {
-    return tree;
-  }
-  const hidden = new Set(removed.map(normalizePath));
-  return (
-    pruneRemoved(tree, hidden) ?? {
-      name: tree.name,
-      path: tree.path,
-      kind: "folder",
-      children: [],
-    }
-  );
-}
-
-function pruneRemoved(node: TreeNode, hidden: ReadonlySet<string>): TreeNode | null {
-  if (node.kind === "folder" && hidden.has(normalizePath(node.path))) {
-    return null;
-  }
-
-  let childrenChanged = false;
-  const children: TreeNode[] = [];
-  for (const child of node.children) {
-    const next = pruneRemoved(child, hidden);
-    if (next !== child) {
-      childrenChanged = true;
-    }
-    if (next) {
-      children.push(next);
-    }
-  }
-
-  const removed = node.kind === "repo" && hidden.has(normalizePath(node.path));
-  if (!removed && !childrenChanged) {
-    return node;
-  }
-
-  const kind = removed ? "folder" : node.kind;
-  if (kind === "folder" && children.length === 0) {
-    return null;
-  }
-
-  return { name: node.name, path: node.path, kind, children };
-}
-
 export function repoMatchesFilter(
   path: string,
   statuses: Record<string, RepoStatus>,
@@ -230,39 +173,6 @@ function pruneToFilter(
     return node;
   }
   return { name: node.name, path: node.path, kind: node.kind, children };
-}
-
-export function findTreeNode(nodes: readonly TreeNode[], path: string): TreeNode | null {
-  for (const node of nodes) {
-    if (pathEquals(node.path, path)) {
-      return node;
-    }
-    const nested = findTreeNode(node.children, path);
-    if (nested) {
-      return nested;
-    }
-  }
-  return null;
-}
-
-export type HiddenTreeItem = {
-  path: string;
-  name: string;
-  kind: TreeNode["kind"] | null;
-};
-
-export function hiddenTreeItems(trees: readonly TreeNode[], removed: readonly string[], roots: readonly string[]): HiddenTreeItem[] {
-  return removed
-    .filter((path) => containingRoot(roots, path))
-    .map((path) => {
-      const node = findTreeNode(trees, path);
-      return {
-        path,
-        name: node?.name ?? baseName(path),
-        kind: node?.kind ?? null,
-      };
-    })
-    .sort((left, right) => left.path.localeCompare(right.path, undefined, { sensitivity: "base" }));
 }
 
 export function baseName(path: string) {

@@ -73,7 +73,8 @@ type SelectMode = "replace" | "toggle" | "range";
 
 const VERBOSITY_KEY = "ce-git.commit-verbosity";
 const PROMPT_KEY = "ce-git.commit-prompt";
-const CHECK_INTERVAL_MS = 10_000;
+const ACTIVE_CHECK_INTERVAL_MS = 2_000;
+const TREE_CHECK_INTERVAL_MS = 10_000;
 const FULL_REFRESH_INTERVAL_MS = 60_000;
 
 function readPromptSlot(): number {
@@ -251,6 +252,7 @@ export function useWorkspace() {
   const gitReadyRef = useRef(true);
   const scanRef = useRef<Promise<string[]> | null>(null);
   const statusPollRef = useRef<Promise<void> | null>(null);
+  const lastTreeCheckRef = useRef(Date.now());
   const fullRefreshRef = useRef<Promise<void> | null>(null);
   const lastFullRefreshRef = useRef(Date.now());
   const workRevisionRef = useRef(0);
@@ -443,7 +445,11 @@ export function useWorkspace() {
             setError((current) => (current === previous ? null : current));
           }
           const discovered = results.flatMap((result) => (result.tree ? [result.tree] : []));
-          const foundPaths = quiet && sameTrees(sourceTreesRef.current, discovered) ? repoPathsRef.current : applyVisibleTrees(discovered);
+          // The scheduled refresh just polled local status and will fetch each repo next.
+          if (quiet && sameTrees(sourceTreesRef.current, discovered)) {
+            return repoPathsRef.current;
+          }
+          const foundPaths = applyVisibleTrees(discovered);
           await loadStatuses(foundPaths, quiet, fetchRemote);
           return foundPaths;
         } catch (caught) {
@@ -920,6 +926,7 @@ export function useWorkspace() {
       pointerDownRef.current > 0 ||
       !gitReadyRef.current ||
       busyRef.current ||
+      refreshingActiveRef.current ||
       discoveringRef.current ||
       scanRef.current ||
       statusPollRef.current
@@ -931,27 +938,46 @@ export function useWorkspace() {
       return;
     }
     const epoch = interactionEpoch.current;
-    const activeAtStart = activePathRef.current;
+    const active = paths.find((path) => pathEquals(path, activePathRef.current ?? ""));
+    const now = Date.now();
+    const checkTree = !fullRefreshRef.current && now - lastTreeCheckRef.current >= TREE_CHECK_INTERVAL_MS;
+    if (!checkTree && !active) {
+      return;
+    }
+    const pollPaths = checkTree || !active ? paths : [active];
     const diffRequestAtStart = diffRequestRef.current;
+    const historyRequestAtStart = historyRequestRef.current;
 
     const run = (async () => {
       let rows: RepoStatus[];
       try {
-        rows = await repoStatuses(paths);
+        rows = await repoStatuses(pollPaths);
       } catch {
         return;
       }
       if (!pollStillCurrent(epoch, paths)) {
         return;
       }
-      setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
+      if (checkTree) {
+        lastTreeCheckRef.current = now;
+        setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
+      } else if (rows.length > 0) {
+        const row = rows[0];
+        setStatuses((current) => {
+          const previous = current[row.path];
+          return previous && statusKey(previous) === statusKey(row) ? current : { ...current, [row.path]: row };
+        });
+      }
 
-      const active = activePathRef.current;
-      if (!active || !activeAtStart || !pathEquals(active, activeAtStart) || !paths.some((path) => pathEquals(path, active))) {
+      if (!active || !activePathRef.current || !pathEquals(active, activePathRef.current)) {
         return;
       }
       try {
-        const [diffResult, stashResult] = await Promise.allSettled([repoDiff(active), listStashes(active)]);
+        const [diffResult, stashResult, commitResult] = await Promise.allSettled([
+          repoDiff(active),
+          listStashes(active),
+          lastCommit(active),
+        ]);
         if (
           diffRequestRef.current !== diffRequestAtStart ||
           !pollStillCurrent(epoch, paths) ||
@@ -967,6 +993,16 @@ export function useWorkspace() {
         if (stashResult.status === "fulfilled") {
           const listed = stashResult.value;
           setStashes((current) => (stashKey(current) === stashKey(listed) ? current : listed));
+        }
+        if (commitResult.status === "fulfilled" && historyRequestRef.current === historyRequestAtStart) {
+          const next = commitResult.value;
+          setHeadCommit((current) =>
+            current?.hash === next?.hash &&
+            current?.pushed === next?.pushed &&
+            current?.canUncommit === next?.canUncommit
+              ? current
+              : next,
+          );
         }
       } catch {
         // A background check leaves the open diff in place.
@@ -999,6 +1035,7 @@ export function useWorkspace() {
   const fullRefreshRunRef = useRef<() => Promise<void>>(async () => undefined);
 
   useEffect(() => {
+    let cancelled = false;
     const down = () => {
       pointerDownRef.current += 1;
     };
@@ -1007,20 +1044,34 @@ export function useWorkspace() {
     };
     const tick = () => {
       if (!document.hidden && pointerDownRef.current === 0) {
-        void checkRef.current();
-        if (Date.now() - lastFullRefreshRef.current >= FULL_REFRESH_INTERVAL_MS) {
-          void fullRefreshRunRef.current();
-        }
+        // The full refresh waits for the local poll to release its in-flight guard.
+        void checkRef.current().then(() => {
+          if (!cancelled && !statusPollRef.current && Date.now() - lastFullRefreshRef.current >= FULL_REFRESH_INTERVAL_MS) {
+            void fullRefreshRunRef.current();
+          }
+        });
       }
     };
-    const timer = window.setInterval(tick, CHECK_INTERVAL_MS);
-    document.addEventListener("visibilitychange", tick);
+    const blur = () => {
+      pointerDownRef.current = 0;
+    };
+    const resume = () => {
+      lastTreeCheckRef.current = 0;
+      tick();
+    };
+    const timer = window.setInterval(tick, ACTIVE_CHECK_INTERVAL_MS);
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("focus", resume);
+    window.addEventListener("blur", blur);
     window.addEventListener("pointerdown", down);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", up);
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("focus", resume);
+      window.removeEventListener("blur", blur);
       window.removeEventListener("pointerdown", down);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);

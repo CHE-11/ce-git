@@ -632,7 +632,7 @@ export function RepoTree({
                   folderIndicator={treeStyle.folderIndicator}
                   dirtyFolders={dirtyFolders}
                   behindFolders={behindFolders}
-                  trailing={
+                  trailing={node.children.length > 0 && (
                     <Button
                       id={shownTrees.length === 1 ? "repo-tree-collapse-button" : `repo-tree-collapse-button-${index}`}
                       variant="ghost"
@@ -657,7 +657,7 @@ export function RepoTree({
                         />
                       )}
                     </Button>
-                  }
+                  )}
                 />
               </div>
             ))}

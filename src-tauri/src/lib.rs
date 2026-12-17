@@ -1044,6 +1044,13 @@ pub fn run() {
     let mut context = tauri::generate_context!();
     #[cfg(all(windows, debug_assertions))]
     separate_dev_instance(&mut context);
+    #[cfg(debug_assertions)]
+    if std::env::var("CE_GIT_DEV_HIDDEN").as_deref() == Ok("1") {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+            window.focus = false;
+        }
+    }
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

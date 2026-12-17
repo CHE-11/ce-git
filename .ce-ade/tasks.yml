@@ -26,13 +26,6 @@
   command: "pnpm publish:exe"
   color: "#c084fc"
 
-"Install/Run App":
-  command: "pnpm install:exe"
-  color: "#1afbff"
-  group:
-    kind: build
-    isDefault: true
-
 "Cargo Audit":
   command: 'cargo audit --file "${workspaceFolder}/src-tauri/Cargo.lock"'
   color: "#ffb22d"

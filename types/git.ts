@@ -32,6 +32,8 @@ export interface RepoStatus {
   github: boolean | null;
   /** True when origin is a GitHub gist. */
   gist: boolean;
+  /** True when the pre-push hook refuses pushes because the repository stays on this machine. */
+  localOnly: boolean;
   ahead: number;
   behind: number;
   dirty: boolean;

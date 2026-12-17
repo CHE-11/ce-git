@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::command::{dir_name, git};
 use super::status::{
     CurrentBranch, ahead_behind, current_branch, is_dirty, is_github_url, origin_url,
-    resolve_default_branch,
+    repo_is_local_only, resolve_default_branch,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,6 +37,9 @@ pub(crate) fn prepare_gist_publish(
     options: &GistPublishOptions,
 ) -> Result<String, String> {
     require_repo(path)?;
+    if repo_is_local_only(path) {
+        return Err("This repository is local-only.".into());
+    }
     if origin_url(path).is_some() {
         return Err("This repository already has an origin remote".into());
     }
@@ -804,6 +807,9 @@ pub fn push_repo(path: &Path) -> Outcome {
     if let Err(error) = require_repo(path) {
         return Outcome::Failed(error);
     }
+    if repo_is_local_only(path) {
+        return Outcome::Skipped("This repository is local-only.".into());
+    }
 
     let head = match current_branch(path) {
         Ok(current) => current,
@@ -868,6 +874,9 @@ pub fn push_repo(path: &Path) -> Outcome {
 pub fn publish_repo(path: &Path, options: &PublishOptions) -> Outcome {
     if let Err(error) = require_repo(path) {
         return Outcome::Failed(error);
+    }
+    if repo_is_local_only(path) {
+        return Outcome::Failed("This repository is local-only.".into());
     }
     if origin_url(path).is_some() {
         return Outcome::Failed("This repository already has an origin remote".into());

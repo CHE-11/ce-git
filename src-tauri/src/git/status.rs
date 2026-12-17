@@ -20,6 +20,8 @@ pub struct RepoStatus {
     pub github: Option<bool>,
     /// True when origin is a GitHub gist.
     pub gist: bool,
+    /// True when the pre-push hook refuses pushes because the repository stays on this machine.
+    pub local_only: bool,
     pub ahead: u32,
     pub behind: u32,
     pub dirty: bool,
@@ -51,6 +53,7 @@ pub fn status_of(path: &Path) -> RepoStatus {
             upstream: None,
             github: None,
             gist: false,
+            local_only: false,
             ahead: 0,
             behind: 0,
             dirty: false,
@@ -107,6 +110,7 @@ fn read_status(path: &Path) -> Result<RepoStatus, String> {
         upstream: scan.upstream.clone(),
         github,
         gist,
+        local_only: repo_is_local_only(path),
         ahead: scan.ahead,
         behind: behind_count(path, &scan),
         dirty: scan.staged + scan.unstaged + scan.untracked > 0,
@@ -302,6 +306,141 @@ pub fn local_default_branch(path: &Path) -> Option<String> {
 fn repo_git_dir(repo: &Path) -> Option<PathBuf> {
     let dot_git = repo.join(".git");
     dot_git.is_dir().then_some(dot_git)
+}
+
+/// True when `hooks/pre-push` refuses the push and says the repository is local-only.
+pub(crate) fn repo_is_local_only(repo: &Path) -> bool {
+    let Some(git_dir) = common_git_dir(repo) else {
+        return false;
+    };
+    let hook = hooks_dir(repo, &git_dir).join("pre-push");
+    let Ok(text) = fs::read_to_string(hook) else {
+        return false;
+    };
+    hook_blocks_local_only(&text)
+}
+
+fn hooks_dir(repo: &Path, git_dir: &Path) -> PathBuf {
+    let Some(config) = fs::read_to_string(git_dir.join("config")).ok() else {
+        return git_dir.join("hooks");
+    };
+    let Some(configured) = parse_hooks_path(&config) else {
+        return git_dir.join("hooks");
+    };
+    if configured.as_os_str().is_empty() {
+        return git_dir.join("hooks");
+    }
+    if configured.is_absolute() {
+        configured
+    } else {
+        repo.join(configured)
+    }
+}
+
+fn parse_hooks_path(config: &str) -> Option<PathBuf> {
+    let mut in_core = false;
+    for line in config.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_core = is_core_section(trimmed);
+            continue;
+        }
+        if !in_core {
+            continue;
+        }
+        let Some((key, value)) = trimmed.split_once('=') else {
+            continue;
+        };
+        if !key.trim().eq_ignore_ascii_case("hookspath") {
+            continue;
+        }
+        let path = git_config_value(value.trim());
+        if path.is_empty() {
+            return None;
+        }
+        return Some(PathBuf::from(path));
+    }
+    None
+}
+
+fn is_core_section(header: &str) -> bool {
+    let Some(inner) = header.trim().strip_prefix('[') else {
+        return false;
+    };
+    let Some(end) = inner.find(']') else {
+        return false;
+    };
+    let name = inner[..end]
+        .split_once(char::is_whitespace)
+        .map(|(name, _)| name)
+        .unwrap_or(&inner[..end]);
+    name.trim().eq_ignore_ascii_case("core")
+}
+
+/// The sample hook prints `local-only` and exits non-zero. Either piece alone is not enough.
+fn hook_blocks_local_only(text: &str) -> bool {
+    let mut mentions = false;
+    let mut blocks = false;
+    for raw in text.lines() {
+        let line = strip_shell_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("local-only") {
+            mentions = true;
+        }
+        if failing_exit(&lower) {
+            blocks = true;
+        }
+    }
+    mentions && blocks
+}
+
+fn strip_shell_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (index, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && in_double {
+            escaped = true;
+            continue;
+        }
+        if ch == '\'' && !in_double {
+            in_single = !in_single;
+        } else if ch == '"' && !in_single {
+            in_double = !in_double;
+        } else if ch == '#' && !in_single && !in_double {
+            return &line[..index];
+        }
+    }
+    line
+}
+
+fn failing_exit(line: &str) -> bool {
+    for part in line.split([';', '&', '|']) {
+        let part = part.trim();
+        let Some(rest) = part.strip_prefix("exit") else {
+            continue;
+        };
+        if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+            continue;
+        }
+        let Some(code) = rest.split_whitespace().next() else {
+            continue;
+        };
+        if !code.is_empty() && code.chars().all(|ch| ch.is_ascii_digit()) && code != "0" {
+            return true;
+        }
+    }
+    false
 }
 
 fn origin_url_from_disk(repo: &Path) -> Option<String> {
@@ -622,7 +761,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        ScanStatus, local_branch_count, local_default_branch, parse_origin_url, parse_scan_status,
+        ScanStatus, hook_blocks_local_only, local_branch_count, local_default_branch,
+        parse_origin_url, parse_scan_status, repo_is_local_only,
     };
 
     #[test]
@@ -785,5 +925,57 @@ abcdefabcdefabcdefabcdefabcdefabcdefabcd refs/remotes/origin/main
         assert_eq!(local_branch_count(&unborn, &scan_on("detached", true)), 0);
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    const LOCAL_ONLY_HOOK: &str = "\
+#!/bin/sh
+echo \"Blocked: this repository is local-only.\" >&2
+exit 1
+";
+
+    #[test]
+    fn local_only_hook_matches_the_blocker_script() {
+        assert!(hook_blocks_local_only(LOCAL_ONLY_HOOK));
+        assert!(hook_blocks_local_only(
+            "#!/bin/sh\r\necho 'Blocked: this repository is local-only.' >&2\r\nexit 1\r\n"
+        ));
+        assert!(!hook_blocks_local_only(
+            "#!/bin/sh\necho \"Blocked: this repository is local-only.\" >&2\nexit 0\n"
+        ));
+        assert!(!hook_blocks_local_only("#!/bin/sh\nexit 1\n"));
+        assert!(!hook_blocks_local_only(
+            "#!/bin/sh\n# local-only reminder\nnpm test\n"
+        ));
+    }
+
+    #[test]
+    fn local_only_reads_pre_push_including_a_configured_hooks_path() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let repo = std::env::temp_dir().join(format!("ce-git-local-only-{nanos}"));
+        let hooks = repo.join(".git").join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        assert!(!repo_is_local_only(&repo));
+
+        fs::write(hooks.join("pre-push"), LOCAL_ONLY_HOOK).unwrap();
+        assert!(repo_is_local_only(&repo));
+
+        let shared = repo.join("shared-hooks");
+        fs::create_dir_all(&shared).unwrap();
+        fs::rename(hooks.join("pre-push"), shared.join("pre-push")).unwrap();
+        fs::write(
+            repo.join(".git").join("config"),
+            "[core]\n\thooksPath = shared-hooks\n",
+        )
+        .unwrap();
+        assert!(repo_is_local_only(&repo));
+
+        fs::write(hooks.join("pre-push"), "#!/bin/sh\nexit 1\n").unwrap();
+        fs::remove_file(repo.join(".git").join("config")).unwrap();
+        assert!(!repo_is_local_only(&repo));
+
+        let _ = fs::remove_dir_all(repo);
     }
 }

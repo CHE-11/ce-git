@@ -488,7 +488,11 @@ fn custom_open_in(app: &tauri::AppHandle, editor: &str) -> Result<Option<String>
 }
 
 #[tauri::command]
-async fn drag_folder(app: tauri::AppHandle, window: tauri::Window, path: String) -> Result<(), String> {
+async fn drag_folder(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    path: String,
+) -> Result<(), String> {
     let folder = std::path::PathBuf::from(path);
     if !folder.is_absolute() || !folder.is_dir() {
         return Err("The folder must be an existing absolute path".into());
@@ -505,11 +509,16 @@ async fn drag_folder(app: tauri::AppHandle, window: tauri::Window, path: String)
                 drag::DragItem::Files(vec![folder]),
                 drag::Image::Raw(include_bytes!("../icons/icon.png").to_vec()),
                 |_, _| {},
-                drag::Options { mode: drag::DragMode::Copy, ..Default::default() },
-            ).map_err(|e| e.to_string())
+                drag::Options {
+                    mode: drag::DragMode::Copy,
+                    ..Default::default()
+                },
+            )
+            .map_err(|e| e.to_string())
         });
         let _ = tx.send(result);
-    }).map_err(|e| e.to_string())?;
+    })
+    .map_err(|e| e.to_string())?;
     rx.recv().map_err(|e| e.to_string())?
 }
 
@@ -1019,15 +1028,14 @@ fn separate_dev_instance(context: &mut tauri::Context<tauri::Wry>) {
     let (Some(roaming), Some(local)) = (roaming, local) else {
         return;
     };
-    config.app.app_directories_override = Some(AppDirectoriesOverride::Directories(
-        AppDirectoryOverrides {
+    config.app.app_directories_override =
+        Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
             config: Some(roaming.join(RELEASE_ID)),
             data: Some(roaming.join(RELEASE_ID)),
             local_data: Some(local.join(RELEASE_ID)),
             cache: None,
             log: None,
-        },
-    ));
+        }));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1189,7 +1197,10 @@ mod dev_icon_tests {
         let height = outlined.height() as usize;
         let rgba = outlined.rgba();
         let center = ((height / 2) * width + width / 2) * 4;
-        assert!(rgba[center] > 180 && rgba[center + 1] < 80, "center should stay red");
+        assert!(
+            rgba[center] > 180 && rgba[center + 1] < 80,
+            "center should stay red"
+        );
 
         let mut yellow = 0;
         for pixel in rgba.chunks_exact(4) {

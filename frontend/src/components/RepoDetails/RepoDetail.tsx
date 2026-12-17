@@ -5,7 +5,7 @@ import type { EditorId } from "../../lib/editors";
 import { fileDiff, stashFileSides, stashFiles as listStashFiles } from "../../lib/git-client";
 import { patchForPath } from "../../lib/diff";
 import { pullRequestAvailability, type RunPullRequestAction } from "../../lib/pull-requests";
-import { baseName, messageOf } from "../../lib/tree";
+import { baseName, isUnpublished, messageOf } from "../../lib/tree";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { ChangedFiles, type ChangeFileHandlers } from "./ChangedFiles/ChangedFiles";
@@ -313,16 +313,18 @@ export function RepoDetail({
   }
 
   const name = status?.name ?? baseName(path);
-  const unpublished = status !== null && status.github === null && !status.error;
+  const localOnly = status?.localOnly === true && !status?.error;
+  const unpublished = status !== null && isUnpublished(status);
   const published = status !== null && status.github !== null && !status.error;
   const canPublish = unpublished && Boolean(status?.hasCommits) && !busy;
   const publishTitle = status !== null && !status.hasCommits ? "Commit something before publishing" : "Publish to GitHub or as a gist";
   const ahead = status?.ahead ?? 0;
   const behind = status?.behind ?? 0;
   const untrackedBranch = Boolean(status?.hasCommits) && status?.upstream == null && !status?.detached;
-  const canPush = !busy && (ahead > 0 || untrackedBranch);
-  const pushTitle =
-    ahead > 0
+  const canPush = !busy && !localOnly && (ahead > 0 || untrackedBranch);
+  const pushTitle = localOnly
+    ? "This repository is local-only"
+    : ahead > 0
       ? `Push ${commitCountLabel(ahead)}`
       : untrackedBranch
         ? "Push this branch and set its upstream"
@@ -471,6 +473,11 @@ export function RepoDetail({
               {status?.gist ? (
                 <Badge id="badge-gist" tone="violet" title="Origin is a GitHub gist">
                   Gist
+                </Badge>
+              ) : null}
+              {localOnly ? (
+                <Badge id="badge-local-only" tone="blue" title="Push is blocked. This repository is local-only.">
+                  Local only
                 </Badge>
               ) : null}
               {status?.upstream ? (

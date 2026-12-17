@@ -139,6 +139,7 @@ function statusKey(status: RepoStatus) {
     status.upstream ?? "",
     status.github,
     status.gist,
+    status.localOnly,
     status.ahead,
     status.behind,
     status.dirty,

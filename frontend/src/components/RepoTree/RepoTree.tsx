@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import type { EditorId } from "../../lib/editors";
-import { domId, filterRepoTree, pathEquals, type RepoTreeFilter } from "../../lib/tree";
+import { domId, filterRepoTree, isUnpublished, pathEquals, type RepoTreeFilter } from "../../lib/tree";
 import { folderColorMode, folderColorVars, type TreeStyle } from "../../lib/tree-style";
 import { Button } from "../Button";
 import { Dialog } from "../Dialogs/Dialog";
@@ -201,7 +201,7 @@ function summarize(statuses: Record<string, RepoStatus>) {
     }
     ahead += status.ahead;
     behind += status.behind;
-    if (status.github === null && !status.error) {
+    if (isUnpublished(status)) {
       unpublished += 1;
     }
   }
@@ -563,7 +563,7 @@ export function RepoTree({
             value={String(summary.unpublished)}
             valueClassName={summary.unpublished > 0 ? "text-violet-300" : undefined}
             pressed={activeFilter === "unpublished"}
-            title="Show repositories with no remote. Push creates a private GitHub repo when the GitHub CLI is available."
+            title="Show repositories with no remote, excluding local-only repositories. Push creates a private GitHub repo when the GitHub CLI is available."
             onClick={() => toggleFilter("unpublished")}
           />
           <RepoTreeFilterStat

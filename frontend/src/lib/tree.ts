@@ -100,6 +100,11 @@ function pruneIgnored(node: TreeNode, patterns: readonly RegExp[]): TreeNode | n
   return { name: node.name, path: node.path, kind: node.kind, children };
 }
 
+/** A repository with no remote that is not intentionally local-only. */
+export function isUnpublished(status: RepoStatus) {
+  return status.github === null && !status.error && !status.localOnly;
+}
+
 export function repoMatchesFilter(
   path: string,
   statuses: Record<string, RepoStatus>,
@@ -124,7 +129,7 @@ export function repoMatchesFilter(
     return status.ahead > 0;
   }
   if (filter === "unpublished") {
-    return status.github === null && !status.error;
+    return isUnpublished(status);
   }
   return status.behind > 0;
 }

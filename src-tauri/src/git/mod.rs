@@ -773,6 +773,7 @@ mod tests {
         let status = status_of(&local);
         assert_eq!(status.github, None);
         assert!(!status.gist);
+        assert!(!status.local_only);
 
         let bare = tmp.join("origin.git");
         run_git(&tmp, &["init", "--bare", "-b", "main", "origin.git"]);
@@ -785,6 +786,43 @@ mod tests {
         let after = status_of(&local);
         assert_eq!(after.github, Some(false));
         assert!(!after.gist);
+
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn local_only_hook_is_not_unpublished_and_push_does_not_create_a_remote() {
+        let tmp = scratch("local-only");
+        let local = tmp.join("notes");
+        init_repo(&local);
+        fs::write(local.join("README.md"), "one\n").unwrap();
+        run_git(&local, &["add", "."]);
+        run_git(&local, &["commit", "-m", "initial"]);
+        let hooks = local.join(".git").join("hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        fs::write(
+            hooks.join("pre-push"),
+            "#!/bin/sh\necho \"Blocked: this repository is local-only.\" >&2\nexit 1\n",
+        )
+        .unwrap();
+
+        let status = status_of(&local);
+        assert!(status.error.is_none(), "{:?}", status.error);
+        assert!(status.local_only);
+        assert_eq!(status.github, None);
+
+        let pushed = push_repo(&local);
+        assert!(
+            matches!(pushed, Outcome::Skipped(ref message) if message.contains("local-only")),
+            "{pushed:?}"
+        );
+        assert!(git(&local, &["remote", "get-url", "origin"]).is_err());
+
+        let published = publish_repo(&local, &publish_options("notes", "private", ""));
+        assert!(
+            matches!(published, Outcome::Failed(ref message) if message.contains("local-only")),
+            "{published:?}"
+        );
 
         let _ = fs::remove_dir_all(tmp);
     }

@@ -2,7 +2,7 @@ import { ChevronDown, ChevronRight, GitPullRequest } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
-import { domId, repoMatchesFilter, type RepoTreeFilter } from "../../lib/tree";
+import { domId, isUnpublished, repoMatchesFilter, type RepoTreeFilter } from "../../lib/tree";
 import { cn } from "../../lib/cn";
 
 function rowPadding(depth: number) {
@@ -258,7 +258,16 @@ export function RepoTreeNode({
                     gist
                   </span>
                 ) : null}
-                {status.github === null && !status.error ? (
+                {status.localOnly && !status.error ? (
+                  <span
+                    id={domId("tree-local-only", node.path)}
+                    className="text-zinc-300"
+                    title="Push is blocked. This repository is local-only."
+                  >
+                    local only
+                  </span>
+                ) : null}
+                {isUnpublished(status) ? (
                   <span id={domId("tree-unpublished", node.path)} className="text-violet-300" title="No remote">
                     unpublished
                   </span>

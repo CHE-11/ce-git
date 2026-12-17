@@ -1,3 +1,4 @@
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
 import { AdvancedSearchDialog } from "./components/Dialogs/AdvancedSearchDialog";
@@ -153,6 +154,7 @@ export function HomePage() {
   const createPrStatus = createPrRepo ? workspace.statuses[createPrRepo] : undefined;
   const hasRoots = workspace.rootPaths.length > 0;
   const hasRepos = workspace.repos.length > 0;
+  const hasSyncRepos = workspace.syncPaths.length > 0;
   const hasActive = workspace.activePath !== null;
   let pullCount = 0;
   let pushCount = 0;
@@ -161,7 +163,10 @@ export function HomePage() {
     if (status.dirty) {
       dirtyCount += 1;
     }
-    if (status.error) {
+  }
+  for (const path of workspace.syncPaths) {
+    const status = workspace.statuses[path];
+    if (!status || status.error) {
       continue;
     }
     if (status.behind > 0) {
@@ -268,14 +273,14 @@ export function HomePage() {
       id: "pull-all",
       label: "Pull all repositories",
       group: "Git",
-      disabled: busy || !hasRepos,
+      disabled: busy || !hasSyncRepos,
       run: () => workspace.requestPullAll(),
     },
     {
       id: "push-all",
       label: "Push all repositories",
       group: "Git",
-      disabled: busy || !hasRepos || pushCount === 0,
+      disabled: busy || !hasSyncRepos || pushCount === 0,
       run: () => workspace.requestPushAll(),
     },
     {
@@ -460,6 +465,7 @@ export function HomePage() {
       <Toolbar
         rootPaths={workspace.rootPaths}
         repoCount={workspace.repos.length}
+        hasSyncRepos={hasSyncRepos}
         prompts={workspace.commitPrompts}
         busy={busy}
         generating={workspace.generating || workspace.generatingBox}
@@ -716,6 +722,17 @@ export function HomePage() {
       />
 
       {/* Dialogs */}
+
+      {workspace.busyAction === "discard" ? (
+        <div
+          id="discard-progress"
+          role="status"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-3 text-sm text-zinc-100 shadow-lg"
+        >
+          <LoaderCircle id="discard-progress-spinner" aria-hidden="true" className="size-4 animate-spin text-sky-400" />
+          Discarding changes…
+        </div>
+      ) : null}
 
       {settingsTab ? (
         <SettingsDialog

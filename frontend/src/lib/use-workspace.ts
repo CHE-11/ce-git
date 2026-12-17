@@ -279,6 +279,7 @@ export function useWorkspace() {
 
   const repos = useMemo(() => trees.flatMap((node) => collectRepos(node)), [trees]);
   const repoPaths = useMemo(() => repos.map((repo) => repo.path), [repos]);
+  const syncPaths = useMemo(() => repoPaths.filter((path) => !statuses[path]?.localOnly), [repoPaths, statuses]);
 
   useEffect(() => {
     repoPathsRef.current = repoPaths;
@@ -2026,6 +2027,7 @@ export function useWorkspace() {
     openInCommands,
     trees,
     repos,
+    syncPaths,
     statuses,
     selectedPaths,
     activePath,
@@ -2151,9 +2153,9 @@ export function useWorkspace() {
     revealChange,
     openChange,
     reportError,
-    pullAll: () => runBatch("pull", repoPaths),
+    pullAll: () => runBatch("pull", syncPaths),
     pullSelected: () => runBatch("pull", selectedPaths),
-    requestPullAll: () => requestPull(repoPaths),
+    requestPullAll: () => requestPull(syncPaths),
     requestPullSelected: () => requestPull(selectedPaths),
     openMergeInEditor,
     finishMerge,
@@ -2164,7 +2166,7 @@ export function useWorkspace() {
       }
     },
     confirmPull,
-    requestPushAll: () => requestPush(repoPaths),
+    requestPushAll: () => requestPush(syncPaths),
     requestPushSelected: () => requestPush(selectedPaths),
     requestPushActive: () => {
       if (activePath) {

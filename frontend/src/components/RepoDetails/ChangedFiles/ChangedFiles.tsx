@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import { ChevronDown, Search, X } from "lucide-react";
+import { ChevronDown, Search, Undo2, X } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -117,7 +117,7 @@ function discardCopy(files: FileChange[]) {
     return `Discard ${files.length} files? Your changes will be replaced with the last committed version.`;
   }
   const noun = removes === 1 ? "file is" : "files are";
-  return `Discard ${files.length} files? Committed files are restored, and ${removes} untracked ${noun} deleted from disk.`;
+  return `Discard ${files.length} files? Committed files are restored, and ${removes} new ${noun} deleted from disk.`;
 }
 
 function stashPathList(files: FileChange[]) {
@@ -166,7 +166,11 @@ export function ChangedFiles({
   const [width, setWidth] = useState(readStoredWidth);
   const [dragging, setDragging] = useState(false);
   const [menu, setMenu] = useState<FileMenu | null>(null);
-  const [discarding, setDiscarding] = useState<FileChange[] | null>(null);
+  const [discarding, setDiscarding] = useState<{
+    repo: string;
+    targets: FileChange[];
+    all: boolean;
+  } | null>(null);
   const [stashing, setStashing] = useState<FileChange[] | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [changesOpen, setChangesOpen] = useState(true);
@@ -208,6 +212,8 @@ export function ChangedFiles({
 
   useEffect(() => {
     setQuery("");
+    setDiscarding(null);
+    setMenu(null);
     setSelectedPaths([]);
     anchorRef.current = null;
   }, [repoPath]);
@@ -437,24 +443,39 @@ export function ChangedFiles({
           </Button>
         ) : null}
       </form>
-      <button
-        id="changed-files-toggle"
-        type="button"
-        aria-expanded={changesOpen}
-        aria-controls="changed-files"
-        onClick={() => setChangesOpen((open) => !open)}
-        className="flex w-full items-center gap-1.5 px-3 py-2 text-left text-xs font-semibold tracking-wide text-zinc-500 uppercase hover:text-zinc-300"
-      >
-        <ChevronDown
-          id="changed-files-toggle-chevron"
-          aria-hidden="true"
-          className={cn("size-3.5 shrink-0 transition-transform", !changesOpen && "-rotate-90")}
-        />
-        <span id="changed-files-title">Changes</span>
-        <span id="changed-files-count" className="text-zinc-600">
-          {files.length}
-        </span>
-      </button>
+      <div id="changed-files-header" className="flex items-center pr-2">
+        <button
+          id="changed-files-toggle"
+          type="button"
+          aria-expanded={changesOpen}
+          aria-controls="changed-files"
+          onClick={() => setChangesOpen((open) => !open)}
+          className="flex min-w-0 flex-1 items-center gap-1.5 py-2 pl-3 text-left text-xs font-semibold tracking-wide text-zinc-500 uppercase hover:text-zinc-300"
+        >
+          <ChevronDown
+            id="changed-files-toggle-chevron"
+            aria-hidden="true"
+            className={cn("size-3.5 shrink-0 transition-transform", !changesOpen && "-rotate-90")}
+          />
+          <span id="changed-files-title" className="truncate">Changes</span>
+          <span id="changed-files-count" className="text-zinc-600">
+            {files.length}
+          </span>
+        </button>
+        <Button
+          id="changed-files-discard-all"
+          variant="ghost"
+          size="xs"
+          className="shrink-0 text-zinc-400 hover:text-red-400"
+          title="Discard all changes"
+          aria-label="Discard all changes"
+          disabled={busy || files.length === 0}
+          onClick={() => setDiscarding({ repo: repoPath, targets: files, all: true })}
+        >
+          <Undo2 id="changed-files-discard-icon" aria-hidden="true" className="size-3.5" />
+          {width >= 220 ? "Discard all" : null}
+        </Button>
+      </div>
       <div id="changed-files-body" className="flex min-h-0 flex-1 flex-col">
       {changesOpen && files.length === 0 ? (
         <p id="changed-files-empty" className="pb-3 text-sm text-zinc-500 text-center">
@@ -585,7 +606,7 @@ export function ChangedFiles({
           x={menu.x}
           y={menu.y}
           busy={busy}
-          onDiscard={() => setDiscarding(menu.targets)}
+          onDiscard={() => setDiscarding({ repo: repoPath, targets: menu.targets, all: false })}
           onStash={() => setStashing(menu.targets)}
           onIgnore={handlers.ignore}
           onIgnoreFiles={() => {
@@ -620,19 +641,20 @@ export function ChangedFiles({
       ) : null}
       <ActionConfirmDialog
         id="discard-change-dialog"
-        title="Discard changes"
-        copy={discarding ? discardCopy(discarding) : ""}
-        confirmLabel="Discard"
+        title={discarding?.all ? "Discard all changes" : "Discard changes"}
+        copy={discarding ? discardCopy(discarding.targets) + (
+          discarding.all && visibleFiles.length < files.length ? " This includes files hidden by search." : ""
+        ) : ""}
+        confirmLabel={discarding?.all ? "Discard all" : "Discard"}
         confirmTone="destructive"
-        open={discarding !== null}
+        open={discarding?.repo === repoPath && !busy}
         onClose={() => setDiscarding(null)}
         onConfirm={() => {
-          if (!discarding) {
+          if (!discarding || discarding.repo !== repoPath || busy) {
             return;
           }
-          const filesToDiscard = discarding;
           setDiscarding(null);
-          handlers.discard(filesToDiscard);
+          handlers.discard(discarding.targets);
         }}
       />
       <StashChangesDialog

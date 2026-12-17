@@ -7,6 +7,7 @@ import { Button } from "../Button";
 type ToolbarProps = {
   rootPaths: string[];
   repoCount: number;
+  hasSyncRepos: boolean;
   prompts: AiPrompts;
   busy: boolean;
   generating: boolean;
@@ -147,7 +148,7 @@ export function Toolbar({...props}: ToolbarProps) {
           variant="primary"
           size="sm"
           onClick={props.onPullAll}
-          disabled={props.busy || props.repoCount === 0}
+          disabled={props.busy || !props.hasSyncRepos}
           title={syncTitle("pull", props.pullCount)}
         >
           <ArrowDownToLine id="pull-all-icon" className="size-3.5" />
@@ -249,7 +250,7 @@ export function Toolbar({...props}: ToolbarProps) {
           id="push-all-button"
           size="sm"
           onClick={props.onPushAll}
-          disabled={props.busy || props.repoCount === 0 || props.pushCount === 0}
+          disabled={props.busy || !props.hasSyncRepos || props.pushCount === 0}
           title={syncTitle("push", props.pushCount)}
         >
           <ArrowUpToLine id="push-all-icon" className="size-3.5" />

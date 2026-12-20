@@ -41,6 +41,13 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Keep source locations in app backtraces and Cargo's default incremental builds.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Cargo's release defaults already optimize and compile crates in parallel.
 # Fat LTO plus a single codegen unit was the long link step, and this app's time is spent in git.
 [profile.release]

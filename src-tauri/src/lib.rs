@@ -409,6 +409,13 @@ async fn pull_request_detail(path: String, number: u64) -> Result<git::PullReque
 }
 
 #[tauri::command]
+async fn latest_action_run(path: String) -> Result<Option<git::ActionRun>, String> {
+    tauri::async_runtime::spawn_blocking(move || git::latest_action_run(Path::new(&path)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 async fn pull_request_counts(paths: Vec<String>) -> Result<Vec<git::PullRequestCounts>, String> {
     Ok(git::pull_request_counts(paths).await)
 }
@@ -1141,6 +1148,7 @@ pub fn run() {
             list_pull_requests,
             pull_request_detail,
             pull_request_counts,
+            latest_action_run,
             create_pull_request,
             merge_pull_request,
             review_pull_request,

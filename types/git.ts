@@ -381,6 +381,17 @@ export interface PullRequestDetail {
   checkedOut: boolean;
 }
 
+export interface ActionRun {
+  workflowName: string;
+  displayTitle: string;
+  number: number;
+  status: string;
+  conclusion: string | null;
+  headBranch: string | null;
+  event: string;
+  createdAt: string;
+}
+
 export interface PullRequestCounts {
   path: string;
   open: number;

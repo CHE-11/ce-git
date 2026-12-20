@@ -35,7 +35,7 @@ pub(crate) struct GithubRemote {
 }
 
 impl GithubRemote {
-    fn full_name(&self) -> String {
+    pub(super) fn full_name(&self) -> String {
         format!("{}/{}", self.owner, self.name)
     }
 
@@ -230,7 +230,7 @@ async fn blocking<T: Send + 'static>(
         .map_err(|error| error.to_string())
 }
 
-fn repo_remote(path: &Path) -> Result<GithubRemote, String> {
+pub(super) fn repo_remote(path: &Path) -> Result<GithubRemote, String> {
     ensure_repo(path)?;
     let url = origin_url(path).ok_or_else(|| NEEDS_GITHUB.to_string())?;
     if is_gist_url(&url) {

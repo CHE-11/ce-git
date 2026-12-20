@@ -934,7 +934,7 @@ pub fn publish_repo(path: &Path, options: &PublishOptions) -> Outcome {
     }
 
     match run_gh(path, &args) {
-        Ok(()) => Outcome::Ok(format!(
+        Ok(_) => Outcome::Ok(format!(
             "Created {visibility} GitHub repo {name} and pushed {}",
             head.name
         )),
@@ -1016,7 +1016,38 @@ fn is_http_url(value: &str) -> bool {
     }
 }
 
-fn run_gh(path: &Path, args: &[String]) -> Result<(), String> {
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionRun {
+    workflow_name: String,
+    display_title: String,
+    number: u64,
+    status: String,
+    conclusion: Option<String>,
+    head_branch: Option<String>,
+    event: String,
+    created_at: String,
+}
+
+pub fn latest_action_run(path: &Path) -> Result<Option<ActionRun>, String> {
+    let remote = super::pull_request::repo_remote(path)?;
+    let args = [
+        "run".into(),
+        "list".into(),
+        "-R".into(),
+        remote.full_name(),
+        "--limit".into(),
+        "1".into(),
+        "--json".into(),
+        "workflowName,displayTitle,number,status,conclusion,headBranch,event,createdAt".into(),
+    ];
+    let output = run_gh(path, &args)?;
+    let runs: Vec<ActionRun> = serde_json::from_slice(&output)
+        .map_err(|error| format!("Invalid GitHub Actions response: {error}"))?;
+    Ok(runs.into_iter().next())
+}
+
+fn run_gh(path: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     let program = gh_executable().ok_or_else(|| {
         "GitHub CLI (gh) was not found. Install it from https://cli.github.com and try again."
             .to_string()
@@ -1036,7 +1067,10 @@ fn run_gh(path: &Path, args: &[String]) -> Result<(), String> {
     }
 
     match command.output() {
-        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) if output.status.success() => Ok(output.stdout),
+        Ok(output) if output.stderr.is_empty() && output.stdout.is_empty() => {
+            Err(format!("GitHub CLI exited with {}", output.status))
+        }
         Ok(output) => Err(gh_failure(&output)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             Err(format!("GitHub CLI was not found at {}", program.display()))

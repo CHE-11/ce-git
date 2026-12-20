@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import { ChevronsDown, ChevronsUp, GitPullRequest, PanelLeftClose, PanelLeftOpen, Search, Slash, X } from "lucide-react";
+import { ChevronsDown, ChevronsUp, CirclePlay, GitPullRequest, PanelLeftClose, PanelLeftOpen, Search, Slash, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -28,6 +28,7 @@ const COLLAPSED_WIDTH = 40;
 const WIDTH_KEY = "ce-git.repo-tree-width";
 const OPEN_KEY = "ce-git.repo-tree-open";
 const SHOW_PRS_KEY = "ce-git.repo-tree-show-prs";
+const SHOW_ACTIONS_KEY = "ce-git.repo-tree-show-actions";
 
 function sidebarLimit() {
   return Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.floor(window.innerWidth * 0.6)));
@@ -82,17 +83,17 @@ function storeOpen(open: boolean) {
   }
 }
 
-function readStoredShowPrs() {
+function readVisibility(key: string) {
   try {
-    return localStorage.getItem(SHOW_PRS_KEY) !== "0";
+    return localStorage.getItem(key) !== "0";
   } catch {
     return true;
   }
 }
 
-function storeShowPrs(show: boolean) {
+function storeVisibility(key: string, show: boolean) {
   try {
-    localStorage.setItem(SHOW_PRS_KEY, show ? "1" : "0");
+    localStorage.setItem(key, show ? "1" : "0");
   } catch {
     // Ignore quota and private-mode failures; the toggle still applies for this session.
   }
@@ -262,7 +263,8 @@ export function RepoTree({
   const [pending, setPending] = useState<TreeAction | null>(null);
   const [width, setWidth] = useState(readStoredWidth);
   const [panelOpen, setPanelOpen] = useState(readStoredOpen);
-  const [showPrCounts, setShowPrCounts] = useState(readStoredShowPrs);
+  const [showPrCounts, setShowPrCounts] = useState(() => readVisibility(SHOW_PRS_KEY));
+  const [showActions, setShowActions] = useState(() => readVisibility(SHOW_ACTIONS_KEY));
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState("");
   const dragStart = useRef<{ x: number; width: number } | null>(null);
@@ -502,7 +504,7 @@ export function RepoTree({
       {panelOpen ? (
       <>
       <div id="repo-tree-filters" className="flex min-h-6.75 flex-wrap items-center justify-between gap-0.5 overflow-hidden border-b border-zinc-800 px-1.5 select-none">
-        <div className="flex flex-wrap items-center justify-center gap-0.5 select-none">
+        <div id="repo-tree-filter-buttons" className="flex flex-wrap items-center justify-center gap-0.5 select-none">
           <button
             id="repo-tree-show-prs"
             type="button"
@@ -510,11 +512,8 @@ export function RepoTree({
             aria-label={showPrCounts ? "Hide pull request counts" : "Show pull request counts"}
             aria-pressed={showPrCounts}
             onClick={() => {
-              setShowPrCounts((current) => {
-                const next = !current;
-                storeShowPrs(next);
-                return next;
-              });
+              setShowPrCounts(!showPrCounts);
+              storeVisibility(SHOW_PRS_KEY, !showPrCounts);
             }}
             className={cn(
               "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200",
@@ -575,6 +574,24 @@ export function RepoTree({
             title="Show repositories with open pull requests"
             onClick={() => toggleFilter("pr")}
           />
+          <button
+            id="repo-tree-show-actions"
+            type="button"
+            title={showActions ? "Hide GitHub Actions" : "Show GitHub Actions"}
+            aria-label="Show GitHub Actions"
+            aria-pressed={showActions}
+            onClick={() => {
+              setShowActions(!showActions);
+              storeVisibility(SHOW_ACTIONS_KEY, !showActions);
+            }}
+            className={cn(
+              "relative inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-zinc-400 hover:bg-zinc-800",
+              showActions && "text-sky-400",
+            )}
+          >
+            <CirclePlay id="repo-tree-show-actions-icon" className="size-3.5" />
+            {!showActions && <Slash id="repo-tree-show-actions-slash" className="absolute size-3.5" />}
+          </button>
         </div>
         {activeFilter ? (
           <Button id="clear-filter-button" variant="destructive" size="xs" onClick={handleClearFilter}>
@@ -607,6 +624,7 @@ export function RepoTree({
                   depth={0}
                   statuses={statuses}
                   prCounts={showPrCounts ? prCounts : undefined}
+                  showActions={showActions}
                   activePath={activePath}
                   collapsed={collapsedView}
                   contextPath={menu?.node.path ?? null}

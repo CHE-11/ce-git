@@ -30,6 +30,7 @@ import type {
   LaunchProgram,
   OpenInCommand,
   PublishOptions,
+  ActionRun,
   PullRequestCounts,
   PullRequestDetail,
   PullRequestFilter,
@@ -501,4 +502,8 @@ export function revealChange(repo: string, path: string) {
 
 export function openChange(repo: string, path: string, mode: ChangeOpenMode) {
   return invoke<void>("open_change", { repo, path, mode });
+}
+
+export function latestActionRun(path: string) {
+  return invoke<ActionRun | null>("latest_action_run", { path });
 }

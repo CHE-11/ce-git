@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "ce-git"
-version = "1.0.92"
+version = "1.0.94"
 dependencies = [
  "base64 0.22.1",
  "drag",

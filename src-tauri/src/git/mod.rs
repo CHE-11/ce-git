@@ -109,7 +109,7 @@ pub use stash::{
 pub use status::{RepoStatus, refresh_status, status_of};
 pub use sync::{
     GistPublishOptions, Outcome, PublishOptions, abort_merge, conflict_files, continue_merge,
-    publish_repo, pull_default, push_repo,
+    ActionRun, latest_action_run, publish_repo, pull_default, push_repo,
 };
 pub use undo::{UndoSummary, last_undo, undo_last_action};
 

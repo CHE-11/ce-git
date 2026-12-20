@@ -109,7 +109,7 @@ pub use stash::{
 pub use status::{RepoStatus, refresh_status, status_of};
 pub use sync::{
     GistPublishOptions, Outcome, PublishOptions, abort_merge, conflict_files, continue_merge,
-    ActionRun, latest_action_run, publish_repo, pull_default, push_repo,
+    ActionRun, action_runs, publish_repo, pull_default, push_repo,
 };
 pub use undo::{UndoSummary, last_undo, undo_last_action};
 
@@ -205,21 +205,27 @@ mod tests {
     }
 
     #[test]
-    fn actions_require_a_github_directory_at_the_repo_root() {
+    fn actions_require_a_workflows_directory_at_the_repo_root() {
         let root = scratch("actions");
         fs::create_dir(root.join(".git")).unwrap();
-        fs::create_dir_all(root.join("docs/.github")).unwrap();
-        assert!(!discover(&root).unwrap().has_github_directory);
-        assert!(super::latest_action_run(&root).unwrap().is_none());
+        fs::create_dir_all(root.join("docs/.github/workflows")).unwrap();
+        assert!(!discover(&root).unwrap().has_github_workflows);
+        assert!(super::action_runs(&root).unwrap().is_empty());
 
         let github = root.join(".github");
         fs::create_dir(&github).unwrap();
-        assert!(discover(&root).unwrap().has_github_directory);
+        assert!(!discover(&root).unwrap().has_github_workflows);
+        assert!(super::action_runs(&root).unwrap().is_empty());
+        let workflows = github.join("workflows");
+        fs::create_dir(&workflows).unwrap();
+        assert!(discover(&root).unwrap().has_github_workflows);
+
+        fs::remove_dir(&workflows).unwrap();
 
         fs::remove_dir(&github).unwrap();
         fs::write(&github, "not a directory").unwrap();
-        assert!(!discover(&root).unwrap().has_github_directory);
-        assert!(super::latest_action_run(&root).unwrap().is_none());
+        assert!(!discover(&root).unwrap().has_github_workflows);
+        assert!(super::action_runs(&root).unwrap().is_empty());
         let _ = fs::remove_dir_all(root);
     }
 

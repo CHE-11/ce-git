@@ -4,6 +4,7 @@ import type { GithubRepo, TreeNode } from "../../../../types/git";
 import { listGithubRepos } from "../../lib/git-client";
 import { collectRepos, messageOf, pickedFolderPath } from "../../lib/tree";
 import { Button } from "../Button";
+import { CloneListSkeleton } from "./CloneListSkeleton";
 import { Dialog } from "./Dialog";
 
 const fieldClass =
@@ -212,11 +213,6 @@ export function CloneRepoDialog({ trees = [], defaultParent = "", onClose, onClo
             <span id="clone-repo-open-gist-label">Clone a gist instead</span>
           </Button>
         </div>
-        {loadingRepos && !showPicker && !listError ? (
-          <p id="clone-repo-loading" className="mt-4 text-sm text-zinc-400">
-            Loading repositories…
-          </p>
-        ) : null}
         {listError && !showPicker ? (
           <p id="clone-repo-list-error" className="mt-4 text-sm text-red-400">
             {listError}
@@ -297,19 +293,16 @@ export function CloneRepoDialog({ trees = [], defaultParent = "", onClose, onClo
             </span>
           </label>
         ) : null}
-        {showPicker ? (
+        {loadingRepos && (showPicker || !listError) ? (
+          <CloneListSkeleton kind="repo" initial={!showPicker} />
+        ) : showPicker ? (
           <div
             id="clone-repo-list"
             role="listbox"
             aria-labelledby="clone-repo-filter-label"
-            aria-busy={loadingRepos}
             className="mt-2 max-h-52 overflow-auto rounded-md border border-zinc-700 bg-zinc-950"
           >
-            {loadingRepos ? (
-              <p id="clone-repo-list-loading" className="px-3 py-2 text-sm text-zinc-400">
-                Loading repositories…
-              </p>
-            ) : listError ? (
+            {listError ? (
               <p id="clone-repo-list-error-inline" className="px-3 py-2 text-sm text-red-400">
                 {listError}
               </p>

@@ -31,6 +31,7 @@ import type {
   OpenInCommand,
   PublishOptions,
   ActionRun,
+  ActionRunResponse,
   PullRequestCounts,
   PullRequestDetail,
   PullRequestFilter,
@@ -504,6 +505,22 @@ export function openChange(repo: string, path: string, mode: ChangeOpenMode) {
   return invoke<void>("open_change", { repo, path, mode });
 }
 
-export function latestActionRun(path: string) {
-  return invoke<ActionRun | null>("latest_action_run", { path });
+export async function actionRuns(path: string): Promise<ActionRun[]> {
+  const runs = await invoke<ActionRunResponse[]>("action_runs", { path });
+  const now = Date.now();
+  return runs.map((run) => {
+    const start = run.startedAt ? Date.parse(run.startedAt) : NaN;
+    const end = run.status === "completed" ? Date.parse(run.updatedAt)
+      : run.status === "in_progress" ? now : NaN;
+    if (!Number.isFinite(end - start)) {
+      return { ...run, elapsed: null, elapsedSeconds: null };
+    }
+    const elapsedSeconds = Math.max(0, Math.floor((end - start) / 1000));
+    const elapsed = [
+      Math.floor(elapsedSeconds / 3600),
+      Math.floor(elapsedSeconds / 60) % 60,
+      elapsedSeconds % 60,
+    ].map((part) => String(part).padStart(2, "0")).join(":");
+    return { ...run, elapsed, elapsedSeconds };
+  });
 }

@@ -146,7 +146,7 @@ export function filterRepoTree(
       name: tree.name,
       path: tree.path,
       kind: "folder",
-      hasGithubDirectory: false,
+      hasGithubWorkflows: false,
       children: [],
     }
   );

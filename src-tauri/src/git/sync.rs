@@ -1019,6 +1019,17 @@ fn is_http_url(value: &str) -> bool {
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionRun {
+    #[serde(default)]
+    repository: String,
+    database_id: u64,
+    url: String,
+    updated_at: String,
+    started_at: Option<String>,
+    #[serde(skip_deserializing)]
+    tag: Option<String>,
+    #[serde(skip_deserializing)]
+    tags: Vec<String>,
+    head_sha: String,
     workflow_name: String,
     display_title: String,
     number: u64,
@@ -1029,10 +1040,10 @@ pub struct ActionRun {
     created_at: String,
 }
 
-pub fn latest_action_run(path: &Path) -> Result<Option<ActionRun>, String> {
+pub fn action_runs(path: &Path) -> Result<Vec<ActionRun>, String> {
     // The directory may have disappeared since discovery, e.g. after a checkout.
-    if !super::discover::has_github_directory(path) {
-        return Ok(None);
+    if !super::discover::has_github_workflows(path) {
+        return Ok(Vec::new());
     }
     let remote = super::pull_request::repo_remote(path)?;
     let args = [
@@ -1041,14 +1052,77 @@ pub fn latest_action_run(path: &Path) -> Result<Option<ActionRun>, String> {
         "-R".into(),
         remote.full_name(),
         "--limit".into(),
-        "1".into(),
+        "10".into(),
         "--json".into(),
-        "workflowName,displayTitle,number,status,conclusion,headBranch,event,createdAt".into(),
+        concat!(
+            "databaseId,workflowName,displayTitle,number,status,conclusion,",
+            "headBranch,headSha,event,createdAt,startedAt,updatedAt,url"
+        )
+        .into(),
     ];
     let output = run_gh(path, &args)?;
-    let runs: Vec<ActionRun> = serde_json::from_slice(&output)
+    let repository = remote.full_name();
+    let mut runs = parse_action_runs(&output, &repository)?;
+    if !runs.is_empty() {
+        let args = [
+            "api".into(),
+            "--paginate".into(),
+            format!("repos/{repository}/tags?per_page=100"),
+            "--jq".into(),
+            ".[] | [.commit.sha, .name] | @tsv".into(),
+        ];
+        match run_gh(path, &args) {
+            Ok(tags) => attach_action_tags(&mut runs, &String::from_utf8_lossy(&tags)),
+            Err(error) => eprintln!("Failed to retrieve tags for {repository}: {error}"),
+        }
+    }
+    Ok(runs)
+}
+
+fn attach_action_tags(runs: &mut [ActionRun], tags: &str) {
+    // Keep API order so the first matching tag is the primary one.
+    for (sha, tag) in tags.lines().filter_map(|line| line.split_once('\t')) {
+        for run in runs.iter_mut().filter(|run| run.head_sha == sha) {
+            run.tag.get_or_insert_with(|| tag.to_owned());
+            run.tags.push(tag.to_owned());
+        }
+    }
+}
+
+fn parse_action_runs(output: &[u8], repository: &str) -> Result<Vec<ActionRun>, String> {
+    let mut runs: Vec<ActionRun> = serde_json::from_slice(output)
         .map_err(|error| format!("Invalid GitHub Actions response: {error}"))?;
-    Ok(runs.into_iter().next())
+    for run in &mut runs {
+        run.repository = repository.to_owned();
+    }
+    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(runs)
+}
+
+#[test]
+fn actions_history_tags_and_sorts_runs() {
+    let run = |id, date| serde_json::json!({
+        "databaseId": id, "workflowName": "CI", "displayTitle": "Check",
+        "number": id, "status": "in_progress", "conclusion": null,
+        "headBranch": "main", "headSha": "abc1234", "event": "push",
+        "createdAt": date, "updatedAt": date, "url": "https://github.com/org/repo"
+    });
+    let data = [
+        run(1, "2026-01-01T00:00:00Z"),
+        run(2, "2026-01-02T00:00:00Z"),
+    ];
+    let json = serde_json::to_vec(&data).unwrap();
+    let mut runs = parse_action_runs(&json, "org/repo").unwrap();
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].database_id, 2);
+    assert!(runs.iter().all(|run| run.repository == "org/repo"));
+    assert!(runs[0].tag.is_none() && runs[0].tags.is_empty());
+    attach_action_tags(&mut runs, "abc\twrong\nabc1234\tv2\r\nabc1234\tstable\n");
+    for run in &runs {
+        assert_eq!(run.tag.as_deref(), Some("v2"));
+        assert_eq!(run.tags, ["v2", "stable"]);
+    }
+    assert!(parse_action_runs(b"[]", "org/repo").unwrap().is_empty());
 }
 
 fn run_gh(path: &Path, args: &[String]) -> Result<Vec<u8>, String> {

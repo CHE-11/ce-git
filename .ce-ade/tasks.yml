@@ -20,12 +20,6 @@
   isBackground: true
   readyPattern: "ce-git\\.exe|Finished .*dev.* profile"
 
-"Bump":
-  command: "pnpm version:bump"
-  color: "#c49816"
-  group:
-    kind: build
-    isDefault: true
 
 "Build":
   command: "pnpm build:exe"
@@ -33,10 +27,6 @@
   group:
     kind: build
     isDefault: true
-
-"Publish":
-  command: "pnpm publish:exe"
-  color: "#c084fc"
 
 "Cargo Audit":
   command: 'cargo audit --file "${workspaceFolder}/src-tauri/Cargo.lock"'
@@ -55,3 +45,10 @@
     isDefault: true
   options:
     cwd: "${workspaceFolder}/src-tauri"
+
+"Bump":
+  command: "pnpm version:bump"
+  color: "#c49816"
+  group:
+    kind: build
+    isDefault: true

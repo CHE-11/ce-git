@@ -4,7 +4,7 @@ export interface TreeNode {
   name: string;
   path: string;
   kind: TreeNodeKind;
-  hasGithubDirectory: boolean;
+  hasGithubWorkflows: boolean;
   children: TreeNode[];
 }
 
@@ -382,7 +382,15 @@ export interface PullRequestDetail {
   checkedOut: boolean;
 }
 
-export interface ActionRun {
+export interface ActionRunResponse {
+  repository: string;
+  databaseId: number;
+  url: string;
+  updatedAt: string;
+  startedAt: string | null;
+  tag: string | null;
+  tags: string[];
+  headSha: string;
   workflowName: string;
   displayTitle: string;
   number: number;
@@ -391,6 +399,11 @@ export interface ActionRun {
   headBranch: string | null;
   event: string;
   createdAt: string;
+}
+
+export interface ActionRun extends ActionRunResponse {
+  elapsed: string | null;
+  elapsedSeconds: number | null;
 }
 
 export interface PullRequestCounts {

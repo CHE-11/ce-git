@@ -2,7 +2,7 @@ import { CirclePlay, RefreshCw, Search } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ActionRun, RepoStatus, TreeNode } from "../../../../types/git";
 import { cn } from "../../lib/cn";
-import { latestActionRun } from "../../lib/git-client";
+import { actionRuns, openGithubUrl } from "../../lib/git-client";
 import { domId } from "../../lib/tree";
 import { Button } from "../Button";
 import { Dialog } from "./Dialog";
@@ -19,7 +19,11 @@ const filters = {
 };
 
 type Filter = keyof typeof filters;
-type Result = ActionRun | string | null | undefined;
+type Result = ActionRun[] | string | undefined;
+
+function latestCreatedAt(result: Result) {
+  return Array.isArray(result) ? result[0]?.createdAt ?? "" : "";
+}
 
 function matchesSearch(node: TreeNode, needle: string) {
   return !needle || node.name.toLowerCase().includes(needle) || node.path.toLowerCase().includes(needle);
@@ -28,9 +32,10 @@ function matchesSearch(node: TreeNode, needle: string) {
 function runStatus(result: Result): Filter | undefined {
   if (typeof result === "string") return "unavailable";
   if (result === undefined) return undefined;
-  if (result === null) return "empty";
-  if (result.status !== "completed") return "active";
-  switch (result.conclusion) {
+  const [latest] = result;
+  if (!latest) return "empty";
+  if (latest.status !== "completed") return "active";
+  switch (latest.conclusion) {
     case "success": return "success";
     case "cancelled": return "cancelled";
     case "failure":
@@ -79,11 +84,14 @@ export function ActionsDialog({ repos, statuses, onClose }: {
   const candidates = useMemo(
     () => repos.filter((repo) => {
       const status = statuses[repo.path];
-      return repo.hasGithubDirectory && status?.github === true && !status.gist && !status.localOnly;
+      return repo.hasGithubWorkflows && status?.github === true && !status.gist && !status.localOnly;
     }),
     [repos, statuses],
   );
-  const checking = repos.some((repo) => repo.hasGithubDirectory && !statuses[repo.path]);
+  const checking = repos.some((repo) => repo.hasGithubWorkflows && !statuses[repo.path]);
+  const sortedRepos = useMemo(() => [...candidates].sort((a, b) =>
+    latestCreatedAt(results[b.path]).localeCompare(latestCreatedAt(results[a.path])),
+  ), [candidates, results]);
 
   const counts = useMemo(() => {
     const next: Record<Filter, number> = {
@@ -120,7 +128,7 @@ export function ActionsDialog({ repos, statuses, onClose }: {
             onClick={() => setRefreshToken((token) => token + 1)}
             disabled={pending > 0 || candidates.length === 0}
             aria-busy={pending > 0}
-            title="Refresh the latest workflow run for all eligible repositories"
+            title="Refresh recent workflow runs for all eligible repositories"
           >
             <RefreshCw id="actions-refresh-icon" className={cn("size-3.5", pending > 0 && "animate-spin")} />
             Refresh
@@ -188,7 +196,7 @@ export function ActionsDialog({ repos, statuses, onClose }: {
       </div>
 
       <ul id="actions-repos" className="peer min-h-0 divide-y divide-zinc-800 overflow-auto">
-        {candidates.map((node) => (
+        {sortedRepos.map((node) => (
           <ActionRow
             key={node.path}
             node={node}
@@ -204,7 +212,7 @@ export function ActionsDialog({ repos, statuses, onClose }: {
       <p id="actions-empty" className="hidden p-4 text-sm text-zinc-400 peer-empty:block">
         {repos.length === 0 ? "No repositories loaded."
           : checking ? "Checking repositories…"
-            : candidates.length === 0 ? "No eligible repositories. Actions requires a .github folder and a GitHub origin. Gists and local-only repositories are excluded."
+            : candidates.length === 0 ? "No eligible repositories. Actions requires a .github/workflows folder and a GitHub origin. Gists and local-only repositories are excluded."
               : pending > 0 ? "Checking workflow runs…"
                 : "No repositories match these filters."}
       </p>
@@ -234,9 +242,9 @@ function ActionRow({ node, needle, filter, result, refreshToken, onLoadingChange
       drainQueue();
     }
     async function refresh() {
-      let next: ActionRun | string | null;
+      let next: ActionRun[] | string;
       try {
-        next = await latestActionRun(path);
+        next = await actionRuns(path);
       } catch (error) {
         next = String(error);
       }
@@ -244,7 +252,7 @@ function ActionRow({ node, needle, filter, result, refreshToken, onLoadingChange
       loading = false;
       onLoadingChange(false);
       onResult(path, next);
-      const active = next && typeof next !== "string" && next.status !== "completed";
+      const active = Array.isArray(next) && next.some((run) => run.status !== "completed");
       timer = window.setTimeout(enqueue, active ? 30_000 : 300_000);
     }
     enqueue();
@@ -256,17 +264,57 @@ function ActionRow({ node, needle, filter, result, refreshToken, onLoadingChange
     };
   }, [path, refreshToken, onLoadingChange, onResult]);
 
+  const [linkError, setLinkError] = useState("");
+
   // Keep polling mounted so changing filters never restarts a workflow request.
   const category = runStatus(result);
   if (filter !== "all" && filter !== category) return null;
   if (!matchesSearch(node, needle)) return null;
 
-  const run = typeof result === "object" ? result : null;
-  const outcome = run?.conclusion || run?.status;
+  const runs = Array.isArray(result) ? result : [];
+  const [run] = runs;
   const message = typeof result === "string" ? result
-    : result === null ? "No workflow runs yet."
-      : "Loading latest workflow run…";
-  const summary = run ? `${run.workflowName} #${run.number} · ${outcome?.replaceAll("_", " ")}` : message;
+    : Array.isArray(result) ? "No workflow runs yet."
+      : "Loading workflow runs…";
+  function renderRun(item: ActionRun, key: string) {
+    const status = runStatus([item]);
+    return (
+      <div id={`${key}-run`} key={item.databaseId} className="py-1">
+        <button
+          id={`${key}-summary`}
+          type="button"
+          title={`Open ${item.repository} run on GitHub`}
+          onClick={() => {
+            setLinkError("");
+            void openGithubUrl(item.url).catch((error) => setLinkError(String(error)));
+          }}
+          className={cn(
+            "flex items-start gap-2 text-left text-zinc-400 hover:underline",
+            status === "success" && "text-emerald-400",
+            status === "failed" && "text-red-400",
+            status === "active" && "text-amber-300",
+          )}
+        >
+          <CirclePlay id={`${key}-icon`} className="mt-0.5 size-4 shrink-0" />
+          {item.workflowName} #{item.number} · {(item.conclusion || item.status).replaceAll("_", " ")}
+        </button>
+        <p id={`${key}-title`} className="ml-6 text-zinc-200">{item.displayTitle}</p>
+        <p id={`${key}-meta`} className="mt-1 ml-6 text-xs text-zinc-400">
+          {item.tag && (
+            <span id={`${key}-tag`} title={item.tags.join(", ")} className="mr-2 rounded bg-sky-950 px-1.5 py-0.5 text-sky-300">
+              {item.tag}{item.tags.length > 1 && ` +${item.tags.length - 1}`}
+            </span>
+          )}
+          {[item.event, item.headBranch, item.headSha.slice(0, 7), new Date(item.createdAt).toLocaleString()].filter(Boolean).join(" · ")}
+          {item.elapsed && (
+            <span id={`${key}-elapsed`} title={`${item.elapsedSeconds} seconds`} className="whitespace-nowrap tabular-nums">
+              {" · "}Elapsed {item.elapsed}
+            </span>
+          )}
+        </p>
+      </div>
+    );
+  }
   const id = domId("actions-repo", path);
 
   return (
@@ -276,26 +324,18 @@ function ActionRow({ node, needle, filter, result, refreshToken, onLoadingChange
         <p id={`${id}-path`} title={path} dir="rtl" className="truncate text-left text-xs text-zinc-400">{path}</p>
       </div>
       <div id={`${id}-details`} className="min-w-0 wrap-anywhere">
-        <div
-          id={`${id}-summary`}
-          className={cn(
-            "flex items-start gap-2 text-zinc-400",
-            category === "success" && "text-emerald-400",
-            category === "failed" && "text-red-400",
-            category === "active" && "text-amber-300",
-          )}
-        >
-          <CirclePlay id={`${id}-icon`} className="mt-0.5 size-4 shrink-0" />
-          {summary}
-        </div>
-        {run && (
-          <>
-            <p id={`${id}-title`} className="ml-6 text-zinc-200">{run.displayTitle}</p>
-            <p id={`${id}-meta`} className="mt-1 ml-6 text-xs text-zinc-400">
-              {[run.event, run.headBranch, new Date(run.createdAt).toLocaleString()].filter(Boolean).join(" · ")}
-            </p>
-          </>
+        {run ? renderRun(run, id) : <p id={`${id}-message`} className="text-zinc-400">{message}</p>}
+        {runs.length > 1 && (
+          <details id={`${id}-history`} className="mt-1">
+            <summary id={`${id}-toggle`} className="cursor-pointer py-1 text-xs text-sky-400 hover:underline">
+              Previous runs ({runs.length - 1})
+            </summary>
+            <div id={`${id}-previous`} className="divide-y divide-zinc-800">
+              {runs.slice(1).map((item) => renderRun(item, `${id}-${item.databaseId}`))}
+            </div>
+          </details>
         )}
+        {linkError && <p id={`${id}-error`} role="alert" className="text-red-400">{linkError}</p>}
       </div>
     </li>
   );

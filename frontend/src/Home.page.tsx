@@ -749,6 +749,7 @@ export function HomePage() {
           }}
           onAiSaved={() => void workspace.refreshAi()}
           onCheckForUpdates={() => void updates.checkForUpdate()}
+          lastCheck={updates.lastCheck}
           checkingUpdates={updates.checking || updates.installing}
         />
       ) : null}

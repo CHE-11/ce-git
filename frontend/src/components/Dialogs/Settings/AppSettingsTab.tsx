@@ -1,5 +1,7 @@
-import { FolderSearch, Loader2, Plus, RefreshCcw, Trash2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { ExternalLink, FolderSearch, Loader2, Plus, RefreshCcw, Trash2 } from "lucide-react";
+import type { UpdateCheck } from "../../../lib/use-app-update";
+import { openGithubUrl } from "../../../lib/git-client";
+import { useState, type ReactNode } from "react";
 import type { OpenInCommand } from "../../../../../types/git";
 import {
   COLOR_MODE_OPTIONS,
@@ -28,6 +30,7 @@ import { OpenInProgramCombo, useLaunchPrograms } from "./OpenInProgramCombo";
 type AppSettingsTabProps = {
   busy: boolean;
   exePath: string;
+  lastCheck: UpdateCheck | null;
   version: string;
   folder: string;
   zoom: number;
@@ -63,6 +66,7 @@ type AppSettingsTabProps = {
 export function AppSettingsTab({
   busy,
   exePath,
+  lastCheck,
   version,
   folder,
   zoom,
@@ -94,6 +98,16 @@ export function AppSettingsTab({
   checkingUpdates,
   onSubmit,
 }: AppSettingsTabProps) {
+  const [releaseNotesError, setReleaseNotesError] = useState("");
+  const versionLabel = version.trim().replace(/^v/i, "");
+  const openReleaseNotes = async () => {
+    setReleaseNotesError("");
+    try {
+      await openGithubUrl("https://github.com/CHE-11/ce-git/releases");
+    } catch (error) {
+      setReleaseNotesError(String(error));
+    }
+  };
   const settingsFile = settingsFilePath(folder);
   const themeStylesheet = themeStylesheetPath(folder);
   const revealLabel = fileManagerLabel();
@@ -117,53 +131,94 @@ export function AppSettingsTab({
           shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git.
         </p>
 
-        <section id="app-settings-application" className="flex min-w-0 items-center gap-3 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
-          <span id="app-settings-exe-label" className="shrink-0 text-[11px] font-semibold tracking-wide text-zinc-500 uppercase">
-            Application
-          </span>
-          <p id="app-settings-exe" className="min-w-0 flex-1 truncate font-mono text-xs text-zinc-200 select-all" title={exePath}>
-            {exePath || "Looking up this application…"}
-          </p>
-          <Button
-            id="app-settings-exe-reveal"
-            type="button"
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            title={revealLabel}
-            disabled={busy || exePath.length === 0}
-            onClick={onRevealExe}
-          >
-            <FolderSearch id="app-settings-exe-reveal-icon" className="size-3.5" aria-hidden="true" />
-          </Button>
-          {version ? (
-            <p id="app-settings-version" className="shrink-0 text-xs text-zinc-400 tabular-nums" title={`ce-git ${version}`}>
-              <span id="app-settings-version-label" className="text-zinc-500">
-                Version{" "}
-              </span>
-              <span id="app-settings-version-value" className="text-zinc-200">
-                {version}
-              </span>
-            </p>
-          ) : null}
-          <Button
-            id="app-settings-check-updates"
-            type="button"
-            size="sm"
-            variant="outline"
-            className={cn("shrink-0", checkingUpdates && "disabled:opacity-100")}
-            disabled={busy || checkingUpdates}
-            aria-busy={checkingUpdates}
-            onClick={onCheckForUpdates}
-          >
-            {checkingUpdates ? (
-              <Loader2 id="app-settings-check-updates-spinner" className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <RefreshCcw id="app-settings-check-updates-icon" className="size-3.5" aria-hidden="true" />
-            )}
-            <span id="app-settings-check-updates-label">{checkingUpdates ? "Checking…" : "Check for updates"}</span>
-          </Button>
-        </section>
+        <SettingsSection id="app-settings-application" title="Application">
+          <div id="app-settings-application-fields" className="flex flex-col gap-4">
+            <div id="app-settings-version-block" className="flex flex-wrap items-center justify-between gap-4">
+              <div id="app-settings-version-copy" className="min-w-0 flex-1 basis-48">
+                <p id="app-settings-version-label" className="text-xs font-medium text-zinc-400">
+                  App version
+                </p>
+                <div id="app-settings-version-row" className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <p id="app-settings-version" className="font-mono text-sm leading-5 text-zinc-200 tabular-nums">
+                    {versionLabel ? `v${versionLabel}` : "Unavailable"}
+                  </p>
+                  <Button
+                    id="app-settings-release-notes"
+                    type="button"
+                    variant="link"
+                    size="xs"
+                    className="shrink-0"
+                    disabled={busy}
+                    title="Open release notes on GitHub"
+                    onClick={() => void openReleaseNotes()}
+                  >
+                    <span id="app-settings-release-notes-label">Release notes</span>
+                    <ExternalLink id="app-settings-release-notes-icon" className="size-3" aria-hidden="true" />
+                  </Button>
+                </div>
+                {releaseNotesError ? (
+                  <p id="app-settings-release-notes-error" className="mt-1 text-xs leading-5 text-amber-300">
+                    {releaseNotesError}
+                  </p>
+                ) : null}
+                {lastCheck && (
+                  <p id="app-settings-update-status" role="status" className="mt-1 flex flex-wrap items-center gap-1.5 text-xs leading-5 text-zinc-500">
+                    Last checked {lastCheck.at.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}
+                    <span aria-hidden="true">·</span>
+                    <span title={lastCheck.error} className={lastCheck.error ? "text-amber-300" : lastCheck.available ? "text-sky-400" : "text-emerald-300"}>
+                      {lastCheck.error ? "Check failed" : lastCheck.available ? "Update available" : "Up to date"}
+                    </span>
+                  </p>
+                )}
+              </div>
+              <Button
+                id="app-settings-check-updates"
+                type="button"
+                size="sm"
+                variant="outline"
+                className={checkingUpdates ? "shrink-0 disabled:opacity-100" : "shrink-0"}
+                disabled={busy || checkingUpdates}
+                aria-busy={checkingUpdates}
+                onClick={onCheckForUpdates}
+              >
+                {checkingUpdates ? (
+                  <Loader2 id="app-settings-check-updates-spinner" className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCcw id="app-settings-check-updates-icon" className="size-3.5" aria-hidden="true" />
+                )}
+                <span id="app-settings-check-updates-label">{checkingUpdates ? "Checking…" : "Check for updates"}</span>
+              </Button>
+            </div>
+
+            <div id="app-settings-exe-block">
+              <p id="app-settings-exe-label" className="mb-1.5 text-xs font-medium text-zinc-400">
+                Install location
+              </p>
+              <div id="app-settings-exe-row" className="flex min-w-0 items-center gap-2">
+                <p
+                  id="app-settings-exe"
+                  className="min-w-0 flex-1 truncate rounded-md border border-zinc-700 bg-zinc-950 px-3 py-1.5 font-mono text-xs leading-5 text-zinc-200 select-all"
+                  title={exePath}
+                >
+                  {exePath || "Looking up this application…"}
+                </p>
+                <Button
+                  id="app-settings-exe-reveal"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="shrink-0"
+                  aria-label={revealLabel}
+                  title={revealLabel}
+                  disabled={busy || exePath.length === 0}
+                  onClick={onRevealExe}
+                >
+                  <FolderSearch id="app-settings-exe-reveal-icon" className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        </SettingsSection>
 
         <SettingsSection
           id="app-settings-location"

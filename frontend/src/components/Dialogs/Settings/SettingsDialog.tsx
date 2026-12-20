@@ -107,6 +107,7 @@ type AppSettingsDialogProps = {
   onSaved: (settings: AppSettings) => void;
   onAiSaved: () => void;
   onCheckForUpdates: () => void;
+  lastCheck: import("../../../lib/use-app-update").UpdateCheck | null;
   checkingUpdates: boolean;
 };
 
@@ -117,6 +118,7 @@ export function SettingsDialog({
   onSaved,
   onAiSaved,
   onCheckForUpdates,
+  lastCheck,
   checkingUpdates,
 }: AppSettingsDialogProps) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -907,6 +909,7 @@ export function SettingsDialog({
           onMenuEditorChange={showMenuEditor}
           onRevealExe={() => void revealExe()}
           onCheckForUpdates={onCheckForUpdates}
+          lastCheck={lastCheck}
           checkingUpdates={checkingUpdates}
           onBrowse={() => void browse()}
           onClearFolder={() => {

@@ -23,7 +23,10 @@ async function writeSeenRelease(version: string) {
   await settingsStore.save();
 }
 
+export type UpdateCheck = { at: Date; available?: string; error?: string };
+
 export function useAppUpdate() {
+  const [lastCheck, setLastCheck] = useState<UpdateCheck | null>(null);
   const [open, setOpen] = useState(false);
   const [mode, setMode] = useState<UpdateDialogMode>("update");
   const [version, setVersion] = useState("");
@@ -98,7 +101,11 @@ export function useAppUpdate() {
     checkingRef.current = true;
     setChecking(true);
     try {
-      const next = await check();
+      const next = await check().catch((reason) => {
+        setLastCheck({ at: new Date(), error: messageOf(reason) });
+        throw reason;
+      });
+      setLastCheck({ at: new Date(), available: next?.version });
       if (next) {
         if ((await readSeenRelease()) === null) {
           await writeSeenRelease(releaseVersion(next.currentVersion));
@@ -201,6 +208,7 @@ export function useAppUpdate() {
     error,
     availableVersion,
     checking,
+    lastCheck,
     installing: mode === "downloading",
     checkForUpdate: () => checkForUpdate(true),
     install,

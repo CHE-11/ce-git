@@ -1,6 +1,7 @@
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
+import { ActionsDialog } from "./components/Dialogs/ActionsDialog";
 import { AdvancedSearchDialog } from "./components/Dialogs/AdvancedSearchDialog";
 import { AiCommitDialog } from "./components/Dialogs/AiCommitDialog";
 import { SettingsDialog, type SettingsTab } from "./components/Dialogs/Settings/SettingsDialog";
@@ -44,6 +45,7 @@ export function HomePage() {
   const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
   const [treeFilter, setTreeFilter] = useState<RepoTreeFilter | null>(null);
   const [pendingAction, setPendingAction] = useState<"clear" | null>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
@@ -86,6 +88,7 @@ export function HomePage() {
       cloneRepo: cloneRepoOpen,
       cloneGist: cloneGistOpen,
       advancedSearch: advancedSearchOpen,
+      actions: actionsOpen,
       commands: commandsOpen,
       graph: graphOpen,
       pullRequests: prsOpen,
@@ -482,6 +485,7 @@ export function HomePage() {
         onCloneGist={() => setCloneGistOpen(true)}
         onCommitClear={() => setPendingAction("clear")}
         onAdvancedSearch={() => setAdvancedSearchOpen(true)}
+        onOpenActions={() => setActionsOpen(true)}
         onOpenCommands={() => setCommandsOpen(true)}
         pullCount={pullCount}
         pushCount={pushCount}
@@ -838,6 +842,9 @@ export function HomePage() {
         />
       ) : null}
 
+      {actionsOpen && (
+        <ActionsDialog repos={workspace.repos} statuses={workspace.statuses} onClose={() => setActionsOpen(false)} />
+      )}
       <AdvancedSearchDialog
         open={advancedSearchOpen}
         trees={workspace.trees}

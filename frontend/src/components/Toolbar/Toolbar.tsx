@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
-import { Activity, ArrowDownToLine, ArrowUpToLine, ChevronDown, FolderGit2, FolderPlus, FolderRoot, Loader2, SquareCode, PlusSquare, RefreshCw, Search, Settings, Sparkles, Command } from "lucide-react";
+import { Activity, CirclePlay, ArrowDownToLine, ArrowUpToLine, ChevronDown, FolderGit2, FolderPlus, FolderRoot, Loader2, SquareCode, PlusSquare, RefreshCw, Search, Settings, Sparkles, Command } from "lucide-react";
 import type { AiPrompts } from "../../../../types/git";
 import { cn } from "../../lib/cn";
 import { Button } from "../Button";
@@ -24,6 +24,7 @@ type ToolbarProps = {
   onCloneGist: () => void;
   onCommitClear: () => void;
   onAdvancedSearch: () => void;
+  onOpenActions: () => void;
   onOpenCommands: () => void;
   pullCount: number;
   pushCount: number;
@@ -133,6 +134,9 @@ export function Toolbar({...props}: ToolbarProps) {
         <div className="mx-2 border-l border-zinc-700 h-4"></div>
         <ToolbarIconButton id="advanced-search-button" label="Search" onClick={props.onAdvancedSearch} disabled={props.busy || props.rootPaths.length === 0} title="Advanced search" showLabel={props.showLabels}>
           <Search id="advanced-search-icon" className="size-4" />
+        </ToolbarIconButton>
+        <ToolbarIconButton id="actions-button" label="Actions" onClick={props.onOpenActions} title="GitHub Actions" aria-label="Actions" aria-haspopup="dialog" showLabel={props.showLabels}>
+          <CirclePlay id="actions-icon" className="size-4" />
         </ToolbarIconButton>
         <ToolbarIconButton id="refresh-button" label="Refresh" onClick={props.onRefresh} disabled={props.busy || props.rootPaths.length === 0} title="Refresh repositories and check for remote commits that are not local" showLabel={props.showLabels}>
           <RefreshCw id="refresh-icon" className={`size-4 ${props.discovering ? "animate-spin" : ""}`} />

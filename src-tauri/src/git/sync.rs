@@ -1030,6 +1030,10 @@ pub struct ActionRun {
 }
 
 pub fn latest_action_run(path: &Path) -> Result<Option<ActionRun>, String> {
+    // The directory may have disappeared since discovery, e.g. after a checkout.
+    if !super::discover::has_github_directory(path) {
+        return Ok(None);
+    }
     let remote = super::pull_request::repo_remote(path)?;
     let args = [
         "run".into(),

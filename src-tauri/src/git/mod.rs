@@ -205,6 +205,25 @@ mod tests {
     }
 
     #[test]
+    fn actions_require_a_github_directory_at_the_repo_root() {
+        let root = scratch("actions");
+        fs::create_dir(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("docs/.github")).unwrap();
+        assert!(!discover(&root).unwrap().has_github_directory);
+        assert!(super::latest_action_run(&root).unwrap().is_none());
+
+        let github = root.join(".github");
+        fs::create_dir(&github).unwrap();
+        assert!(discover(&root).unwrap().has_github_directory);
+
+        fs::remove_dir(&github).unwrap();
+        fs::write(&github, "not a directory").unwrap();
+        assert!(!discover(&root).unwrap().has_github_directory);
+        assert!(super::latest_action_run(&root).unwrap().is_none());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn a_git_file_does_not_make_a_repository() {
         let root = scratch("git-file");
         let decoy = root.join("decoy");

@@ -40,7 +40,7 @@ function filterTree(node: TreeNode, query: string): TreeNode | null {
   if (children.length === 0) {
     return null;
   }
-  return { name: node.name, path: node.path, kind: node.kind, children };
+  return { ...node, children };
 }
 
 function includesPath(paths: readonly string[], path: string) {

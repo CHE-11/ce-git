@@ -123,7 +123,7 @@ function samePaths(left: readonly string[], right: readonly string[]) {
 }
 
 function treeKey(node: TreeNode): string {
-  return `${node.kind}\u0000${node.path}\u0000${node.children.map(treeKey).join("\u0001")}`;
+  return `${node.kind}\u0000${node.path}\u0000${node.hasGithubDirectory}\u0000${node.children.map(treeKey).join("\u0001")}`;
 }
 
 function sameTrees(left: readonly TreeNode[], right: readonly TreeNode[]) {

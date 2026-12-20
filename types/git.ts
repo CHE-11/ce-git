@@ -4,6 +4,7 @@ export interface TreeNode {
   name: string;
   path: string;
   kind: TreeNodeKind;
+  hasGithubDirectory: boolean;
   children: TreeNode[];
 }
 

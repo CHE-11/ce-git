@@ -1,5 +1,4 @@
 import { ChevronDown, ChevronRight, GitPullRequest } from "lucide-react";
-import { RepoActions } from "./RepoActions";
 import { invoke } from "@tauri-apps/api/core";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
@@ -15,7 +14,6 @@ type RepoTreeNodeProps = {
   depth: number;
   statuses: Record<string, RepoStatus>;
   prCounts?: Record<string, PullRequestCounts>;
-  showActions: boolean;
   activePath: string | null;
   collapsed: Record<string, boolean>;
   rootPath?: string | null;
@@ -42,7 +40,6 @@ export function RepoTreeNode({
   depth,
   statuses,
   prCounts,
-  showActions,
   activePath,
   collapsed,
   rootPath,
@@ -188,7 +185,6 @@ export function RepoTreeNode({
         >
           {node.name}
         </span>
-        {isRepo && showActions && <RepoActions node={node} status={status} />}
         {openPrs > 0 ? (
           <button
             id={domId("tree-prs", node.path)}
@@ -335,7 +331,6 @@ export function RepoTreeNode({
               depth={depth + 1}
               statuses={statuses}
               prCounts={prCounts}
-              showActions={showActions}
               activePath={activePath}
               collapsed={collapsed}
               contextPath={contextPath}

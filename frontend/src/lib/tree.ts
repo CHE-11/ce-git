@@ -97,7 +97,7 @@ function pruneIgnored(node: TreeNode, patterns: readonly RegExp[]): TreeNode | n
   if (node.kind === "folder" && children.length === 0) {
     return null;
   }
-  return { name: node.name, path: node.path, kind: node.kind, children };
+  return { ...node, children };
 }
 
 /** A repository with no remote that is not intentionally local-only. */
@@ -146,6 +146,7 @@ export function filterRepoTree(
       name: tree.name,
       path: tree.path,
       kind: "folder",
+      hasGithubDirectory: false,
       children: [],
     }
   );
@@ -177,7 +178,7 @@ function pruneToFilter(
   if (!childrenChanged) {
     return node;
   }
-  return { name: node.name, path: node.path, kind: node.kind, children };
+  return { ...node, children };
 }
 
 export function baseName(path: string) {

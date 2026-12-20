@@ -33,6 +33,7 @@ pub struct TreeNode {
     pub name: String,
     pub path: String,
     pub kind: NodeKind,
+    pub has_github_directory: bool,
     pub children: Vec<TreeNode>,
 }
 
@@ -47,6 +48,7 @@ pub fn discover(root: &Path) -> Result<TreeNode, String> {
         name: dir_name(root),
         path: root.to_string_lossy().into_owned(),
         kind: NodeKind::Folder,
+        has_github_directory: false,
         children: Vec::new(),
     }))
 }
@@ -60,6 +62,10 @@ fn walk_parallelism() -> usize {
 
 pub(crate) fn is_repository(dir: &Path) -> bool {
     dir.join(".git").is_dir()
+}
+
+pub(crate) fn has_github_directory(dir: &Path) -> bool {
+    dir.join(".github").is_dir()
 }
 
 fn walk(dir: &Path, slots: &AtomicUsize) -> Option<TreeNode> {
@@ -218,6 +224,7 @@ fn repo_or_empty(dir: &Path, is_repo: bool, children: Vec<TreeNode>) -> Option<T
     Some(TreeNode {
         name: dir_name(dir),
         path: dir.to_string_lossy().into_owned(),
+        has_github_directory: is_repo && has_github_directory(dir),
         kind: if is_repo {
             NodeKind::Repo
         } else {

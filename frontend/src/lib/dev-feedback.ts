@@ -17,6 +17,7 @@ export type DevDialogs = {
   cloneRepo: boolean;
   cloneGist: boolean;
   advancedSearch: boolean;
+  actions: boolean;
   commands: boolean;
   graph: boolean;
   pullRequests: boolean;

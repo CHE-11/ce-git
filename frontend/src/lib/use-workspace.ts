@@ -69,7 +69,7 @@ import { publishToolbarLabels, readToolbarLabels } from "../components/Toolbar/t
 import { publishTreeStyle, readTreeStyle, type TreeStyle } from "./tree-style";
 import { clampZoom, publishZoom, readZoom, ZOOM_EVENT } from "./zoom";
 
-type SelectMode = "replace" | "toggle" | "range";
+export type SelectMode = "replace" | "toggle" | "range";
 
 const VERBOSITY_KEY = "ce-git.commit-verbosity";
 const PROMPT_KEY = "ce-git.commit-prompt";
@@ -199,6 +199,7 @@ export function useWorkspace() {
   const [rootPaths, setRootPaths] = useState<string[]>([]);
   const [trees, setTrees] = useState<TreeNode[]>([]);
   const [statuses, setStatuses] = useState<Record<string, RepoStatus>>({});
+  const [batchSelected, setBatchSelected] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [activePath, setActivePath] = useState<string | null>(null);
   const [diff, setDiff] = useState<RepoDiff | null>(null);
@@ -281,7 +282,10 @@ export function useWorkspace() {
 
   const repos = useMemo(() => trees.flatMap((node) => collectRepos(node)), [trees]);
   const repoPaths = useMemo(() => repos.map((repo) => repo.path), [repos]);
-  const syncPaths = useMemo(() => repoPaths.filter((path) => !statuses[path]?.localOnly), [repoPaths, statuses]);
+  const selectionCount = batchSelected ? selectedPaths.length : 0;
+  const batchPaths = selectionCount ? selectedPaths : repoPaths;
+  const dirtyPaths = batchPaths.filter((path) => statuses[path]?.dirty);
+  const syncPaths = useMemo(() => batchPaths.filter((path) => !statuses[path]?.localOnly), [batchPaths, statuses]);
 
   useEffect(() => {
     repoPathsRef.current = repoPaths;
@@ -411,6 +415,7 @@ export function useWorkspace() {
           sourceTreesRef.current = [];
           setTrees([]);
           setStatuses({});
+          setBatchSelected(false);
           setSelectedPaths([]);
           selectedPathsRef.current = [];
           activePathRef.current = null;
@@ -792,6 +797,7 @@ export function useWorkspace() {
     activePathRef.current = created;
     selectedPathsRef.current = [created];
     setActivePath(created);
+    setBatchSelected(false);
     setSelectedPaths([created]);
   };
 
@@ -848,6 +854,7 @@ export function useWorkspace() {
       activePathRef.current = created;
       selectedPathsRef.current = [created];
       setActivePath(created);
+      setBatchSelected(false);
       setSelectedPaths([created]);
     } catch (caught) {
       const message = messageOf(caught);
@@ -882,6 +889,7 @@ export function useWorkspace() {
     activePathRef.current = cloned;
     selectedPathsRef.current = [cloned];
     setActivePath(cloned);
+    setBatchSelected(false);
     setSelectedPaths([cloned]);
   };
 
@@ -1078,7 +1086,7 @@ export function useWorkspace() {
     };
   }, []);
 
-  const selectRepo = (path: string, mode: SelectMode) => {
+  const selectRepo = (path: string, mode: SelectMode, visiblePaths?: string[]) => {
     interactionEpoch.current += 1;
     const current = selectedPathsRef.current;
     let next: string[];
@@ -1086,7 +1094,7 @@ export function useWorkspace() {
       anchorRef.current = path;
       next = current.includes(path) ? current.filter((item) => item !== path) : [...current, path];
     } else if (mode === "range" && anchorRef.current) {
-      const order = repoPathsRef.current;
+      const order = visiblePaths ?? repoPathsRef.current;
       const start = order.indexOf(anchorRef.current);
       const end = order.indexOf(path);
       if (start >= 0 && end >= 0) {
@@ -1100,6 +1108,8 @@ export function useWorkspace() {
       anchorRef.current = path;
       next = [path];
     }
+    setBatchSelected(mode !== "replace" && next.length > 0);
+    if (!next.length) anchorRef.current = null;
     const previous = activePathRef.current;
     const opened = next.length === 0 ? null : next.includes(path) ? path : previous && next.includes(previous) ? previous : next[0];
     if (previous === null ? opened !== null : opened === null || !pathEquals(previous, opened)) {
@@ -1149,10 +1159,12 @@ export function useWorkspace() {
   };
 
   const clearSelection = () => {
+    anchorRef.current = null;
     interactionEpoch.current += 1;
     diffRequestRef.current += 1;
     selectedPathsRef.current = [];
     activePathRef.current = null;
+    setBatchSelected(false);
     setSelectedPaths([]);
     setActivePath(null);
     setDiff(null);
@@ -2078,6 +2090,8 @@ export function useWorkspace() {
     openInCommands,
     trees,
     repos,
+    selectionCount,
+    dirtyPaths,
     syncPaths,
     statuses,
     selectedPaths,
@@ -2245,8 +2259,7 @@ export function useWorkspace() {
       if (sharedRef.current) {
         void patchAppSettings({ selectedPrompt: promptSlot }).catch((caught) => setError(messageOf(caught)));
       }
-      const paths = repoPaths.filter((path) => statuses[path]?.dirty);
-      void startAiCommit(paths, prompt);
+      void startAiCommit(dirtyPaths, prompt);
     },
     cancelAiReview,
     saveDrafts,

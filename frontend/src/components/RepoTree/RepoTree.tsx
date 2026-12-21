@@ -1,3 +1,4 @@
+import type { SelectMode } from "../../lib/use-workspace";
 import Fuse from "fuse.js";
 import { ChevronsDown, ChevronsUp, GitPullRequest, PanelLeftClose, PanelLeftOpen, Search, Slash, X } from "lucide-react";
 import {
@@ -103,9 +104,9 @@ type RepoTreeProps = {
   rootPaths: string[];
   statuses: Record<string, RepoStatus>;
   prCounts?: Record<string, PullRequestCounts>;
-  activePath: string | null;
+  selectedPaths: string[];
   discovering: boolean;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, mode: SelectMode, visiblePaths?: string[]) => void;
   onViewRepo: (path: string) => void;
   onOpenBranch: (path: string) => void;
   onOpenPullRequests: (path: string) => void;
@@ -235,7 +236,7 @@ export function RepoTree({
   rootPaths,
   statuses,
   prCounts,
-  activePath,
+  selectedPaths,
   discovering,
   onOpen,
   onViewRepo,
@@ -320,6 +321,21 @@ export function RepoTree({
       collapsedView[tree.path] = false;
     }
   }
+  const selected = new Set(selectedPaths);
+  function openRow(path: string, mode: SelectMode) {
+    if (mode !== "range") {
+      onOpen(path, mode);
+      return;
+    }
+    const visible: string[] = [];
+    function visit(node: TreeNode) {
+      if (node.kind === "repo") visible.push(node.path);
+      if (!collapsedView[node.path]) node.children.forEach(visit);
+    }
+    shownTrees.forEach(visit);
+    onOpen(path, mode, visible);
+  }
+
   const allCollapsed = folderPaths.length > 0 && folderPaths.every((path) => collapsedView[path]);
   const summary = summarize(statuses);
   const pullRequestRepos = countReposWithPullRequests(trees, prCounts);
@@ -604,7 +620,7 @@ export function RepoTree({
                   depth={0}
                   statuses={statuses}
                   prCounts={showPrCounts ? prCounts : undefined}
-                  activePath={activePath}
+                  selected={selected}
                   collapsed={collapsedView}
                   contextPath={menu?.node.path ?? null}
                   filter={activeFilter}
@@ -617,7 +633,7 @@ export function RepoTree({
                       [path]: !(current[path] ?? defaultCollapsed),
                     }));
                   }}
-                  onOpen={onOpen}
+                  onOpen={openRow}
                   onViewRepo={onViewRepo}
                   onOpenBranch={onOpenBranch}
                   onOpenPullRequests={onOpenPullRequests}

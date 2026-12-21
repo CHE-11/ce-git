@@ -1,3 +1,4 @@
+import type { SelectMode } from "../../lib/use-workspace";
 import { ChevronDown, ChevronRight, GitPullRequest } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
@@ -14,13 +15,13 @@ type RepoTreeNodeProps = {
   depth: number;
   statuses: Record<string, RepoStatus>;
   prCounts?: Record<string, PullRequestCounts>;
-  activePath: string | null;
+  selected: ReadonlySet<string>;
   collapsed: Record<string, boolean>;
   rootPath?: string | null;
   contextPath: string | null;
   filter: RepoTreeFilter | null;
   onToggle: (path: string) => void;
-  onOpen: (path: string) => void;
+  onOpen: (path: string, mode: SelectMode) => void;
   onViewRepo: (path: string) => void;
   allowRootCollapse?: boolean;
   onContextMenu: (node: TreeNode, x: number, y: number) => void;
@@ -40,7 +41,7 @@ export function RepoTreeNode({
   depth,
   statuses,
   prCounts,
-  activePath,
+  selected,
   collapsed,
   rootPath,
   contextPath,
@@ -64,7 +65,7 @@ export function RepoTreeNode({
   const isRepo = node.kind === "repo";
   const status = isRepo ? statuses[node.path] : undefined;
   const openPrs = isRepo ? (prCounts?.[node.path]?.open ?? 0) : 0;
-  const active = node.path === activePath;
+  const active = selected.has(node.path);
   const rootLockedOpen = depth === 0 && !allowRootCollapse;
   const showGuide = folderIndicator && depth > 0;
   const expanded = rootLockedOpen || !collapsed[node.path];
@@ -86,19 +87,11 @@ export function RepoTreeNode({
     if (event.detail > 1) {
       return;
     }
-    if (depth === 0) {
-      if (isRepo) {
-        onOpen(node.path);
-      }
-      return;
+    if (isRepo) {
+      onOpen(node.path, event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "replace");
+    } else if (depth > 0 && canToggle) {
+      onToggle(node.path);
     }
-    if (!isRepo) {
-      if (canToggle) {
-        onToggle(node.path);
-      }
-      return;
-    }
-    onOpen(node.path);
   };
 
   const onRowDoubleClick = () => {
@@ -108,7 +101,7 @@ export function RepoTreeNode({
   };
 
   const onRootLabelClick = (event: MouseEvent<HTMLSpanElement>) => {
-    if (!canToggle) {
+    if (!canToggle || (isRepo && (event.ctrlKey || event.metaKey || event.shiftKey))) {
       return;
     }
     event.stopPropagation();
@@ -331,7 +324,7 @@ export function RepoTreeNode({
               depth={depth + 1}
               statuses={statuses}
               prCounts={prCounts}
-              activePath={activePath}
+              selected={selected}
               collapsed={collapsed}
               contextPath={contextPath}
               filter={filter}

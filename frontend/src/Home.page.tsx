@@ -126,6 +126,19 @@ export function HomePage() {
     }
   }, [branchRepo, workspace.repos]);
 
+  useEffect(() => {
+    if (!workspace.selectedPaths.length) return;
+    function onEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      if (document.querySelector('[aria-modal="true"], [role="menu"]')) return;
+      if (event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"]')) return;
+      setExplorerPath(null);
+      workspace.clearSelection();
+    }
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [workspace.selectedPaths, workspace.clearSelection]);
+
   const busy = workspace.busyAction !== null;
   const openBranches = (path: string) => {
     if (busy) {
@@ -161,12 +174,7 @@ export function HomePage() {
   const hasActive = workspace.activePath !== null;
   let pullCount = 0;
   let pushCount = 0;
-  let dirtyCount = 0;
-  for (const status of Object.values(workspace.statuses)) {
-    if (status.dirty) {
-      dirtyCount += 1;
-    }
-  }
+  const dirtyCount = workspace.dirtyPaths.length;
   for (const path of workspace.syncPaths) {
     const status = workspace.statuses[path];
     if (!status || status.error) {
@@ -274,14 +282,14 @@ export function HomePage() {
     },
     {
       id: "pull-all",
-      label: "Pull all repositories",
+      label: workspace.selectionCount ? "Pull selected repositories" : "Pull all repositories",
       group: "Git",
       disabled: busy || !hasSyncRepos,
       run: () => workspace.requestPullAll(),
     },
     {
       id: "push-all",
-      label: "Push all repositories",
+      label: workspace.selectionCount ? "Push selected repositories" : "Push all repositories",
       group: "Git",
       disabled: busy || !hasSyncRepos || pushCount === 0,
       run: () => workspace.requestPushAll(),
@@ -453,7 +461,7 @@ export function HomePage() {
       return [
         {
           id: `ai-prompt-${slot}`,
-          label: `AI commit with prompt ${slot}`,
+          label: `AI commit${workspace.selectionCount ? " selected" : ""} with prompt ${slot}`,
           group: "AI" as const,
           keywords: prompt,
           disabled: busy || workspace.generating || workspace.generatingBox || !hasRepos || dirtyCount === 0,
@@ -468,6 +476,7 @@ export function HomePage() {
       <Toolbar
         rootPaths={workspace.rootPaths}
         repoCount={workspace.repos.length}
+        selectionCount={workspace.selectionCount}
         hasSyncRepos={hasSyncRepos}
         prompts={workspace.commitPrompts}
         busy={busy}
@@ -515,11 +524,11 @@ export function HomePage() {
           onAddRoot={() => void workspace.addRootFolder()}
           statuses={workspace.statuses}
           prCounts={workspace.prCounts}
-          activePath={workspace.activePath}
+          selectedPaths={workspace.selectedPaths}
           discovering={workspace.discovering}
-          onOpen={(path) => {
+          onOpen={(path, mode, visiblePaths) => {
             setExplorerPath(null);
-            workspace.selectRepo(path, "replace");
+            workspace.selectRepo(path, mode, visiblePaths);
           }}
           onOpenBranch={openBranches}
           onOpenPullRequests={(path) => {

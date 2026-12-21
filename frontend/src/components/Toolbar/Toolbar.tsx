@@ -7,6 +7,7 @@ import { Button } from "../Button";
 type ToolbarProps = {
   rootPaths: string[];
   repoCount: number;
+  selectionCount: number;
   hasSyncRepos: boolean;
   prompts: AiPrompts;
   busy: boolean;
@@ -142,7 +143,7 @@ export function Toolbar({...props}: ToolbarProps) {
           <RefreshCw id="refresh-icon" className={`size-4 ${props.discovering ? "animate-spin" : ""}`} />
         </ToolbarIconButton>
         <span id="repo-count" className="shrink-0 text-xs text-zinc-500">
-          {props.discovering ? "Scanning…" : `${props.repoCount} repos`}
+          {props.discovering ? "Scanning…" : props.selectionCount ? `${props.selectionCount} selected` : `${props.repoCount} repos`}
         </span>
       </div>
 
@@ -156,8 +157,8 @@ export function Toolbar({...props}: ToolbarProps) {
           title={syncTitle("pull", props.pullCount)}
         >
           <ArrowDownToLine id="pull-all-icon" className="size-3.5" />
-          <span id="pull-all-label">Pull all</span>
-          <SyncBadge id="pull-all-count" count={props.pullCount} tone="pull" />
+          <span id="pull-all-label">Pull {props.selectionCount ? "selected" : "all"}</span>
+          <SyncBadge id="pull-all-count" count={props.selectionCount || props.pullCount} tone="pull" />
         </Button>
         <div id="ai-commit-menu" ref={promptMenuRef} className="relative">
           <button
@@ -179,8 +180,8 @@ export function Toolbar({...props}: ToolbarProps) {
           >
             <span id="ai-commit-label" className="inline-flex items-center gap-1.5 px-2">
               <Sparkles id="ai-commit-icon" className="size-3.5" />
-              AI commit
-              <SyncBadge id="ai-commit-count" count={props.dirtyCount} tone="dirty" />
+              AI commit{props.selectionCount ? " selected" : ""}
+              <SyncBadge id="ai-commit-count" count={props.selectionCount || props.dirtyCount} tone="dirty" />
             </span>
             <span id="ai-commit-chevron-wrap" className="inline-flex items-center border-l border-violet-700/80 px-2">
               <ChevronDown id="ai-commit-chevron" className={`size-3.5 transition-transform ${promptMenuOpen ? "rotate-180" : ""}`} />
@@ -258,8 +259,8 @@ export function Toolbar({...props}: ToolbarProps) {
           title={syncTitle("push", props.pushCount)}
         >
           <ArrowUpToLine id="push-all-icon" className="size-3.5" />
-          <span id="push-all-label">Push all</span>
-          <SyncBadge id="push-all-count" count={props.pushCount} tone="push" />
+          <span id="push-all-label">Push {props.selectionCount ? "selected" : "all"}</span>
+          <SyncBadge id="push-all-count" count={props.selectionCount || props.pushCount} tone="push" />
         </Button>
       </div>
 

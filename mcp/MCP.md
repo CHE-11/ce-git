@@ -35,7 +35,7 @@ The repository already includes [Cursor configuration](../.cursor/mcp.json) and 
 
 ## How it works
 
-The debug window publishes a snapshot to the Tauri app as the workspace or UI changes. The app serves the latest snapshot on a loopback-only HTTP bridge. It tries ports 47321–47330 and writes the selected port, process ID, and a generated bearer token to `src-tauri/target/ce-git-dev.json`. The Node MCP server reads that file and requests `http://127.0.0.1:<port>/feedback` with the token when a tool is called, then returns the relevant part of the snapshot over stdio.
+The debug window publishes a snapshot to the Tauri app as the workspace or UI changes. The app serves the latest snapshot on a loopback-only HTTP bridge. It listens on port 1430 and writes the port, process ID, and a generated bearer token to `src-tauri/target/ce-git-dev.json`. The Node MCP server reads that file and requests `http://127.0.0.1:<port>/feedback` with the token when a tool is called, then returns the relevant part of the snapshot over stdio.
 
 That `/feedback` address is an internal JSON endpoint, **not an MCP URL**. The port can change between runs and access requires the token; configure the stdio command above instead. The bridge redacts values under certain secret-named keys, but workspace names, paths, visible text, and console messages can still be included in snapshots. Keep the token file private and use the server only with trusted local clients.
 

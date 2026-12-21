@@ -16,14 +16,14 @@ export default defineConfig(() => ({
   },
   clearScreen: false,
   server: {
-    port: 1425,
+    port: 1429,
     strictPort: true,
     host: host || false,
     hmr: host
       ? {
           protocol: "ws",
           host,
-          port: 1425,
+          port: 1429,
         }
       : undefined,
     watch: {

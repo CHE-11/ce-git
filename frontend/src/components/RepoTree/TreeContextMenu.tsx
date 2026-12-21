@@ -134,8 +134,8 @@ export function TreeContextMenu({
       <ContextMenuItem
         id="tree-context-reveal"
         icon={<FolderSearch id="tree-context-reveal-glyph" aria-hidden="true" />}
-        label={fileManagerLabel()}
-        title="Open this folder in the native file explorer"
+        label={fileManagerLabel(true)}
+        title="Open this folder in the default file manager"
         onClick={onReveal}
       />
 

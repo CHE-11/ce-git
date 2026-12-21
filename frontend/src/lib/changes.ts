@@ -28,10 +28,10 @@ export function absolutePath(repoPath: string, relativePath: string) {
   return [base, ...tail].join(separator);
 }
 
-export function fileManagerLabel() {
+export function fileManagerLabel(folder = false) {
   const agent = navigator.userAgent;
   if (agent.includes("Windows")) {
-    return "Show in Explorer";
+    return folder ? "Open in File Manager" : "Show in Explorer";
   }
   if (agent.includes("Mac OS")) {
     return "Reveal in Finder";

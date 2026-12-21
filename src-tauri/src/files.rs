@@ -545,7 +545,7 @@ fn reveal_existing(path: &Path, select_file: bool) -> Result<(), String> {
 fn start_default(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        return windows_shell::open_path(path);
+        return windows_shell::open_path(path, Some("open"));
     }
     #[cfg(target_os = "macos")]
     {
@@ -749,13 +749,13 @@ mod windows_shell {
     }
 
     pub fn reveal(path: &Path, select_file: bool) -> Result<(), String> {
-        let mut command = Command::new("explorer.exe");
-        if select_file {
-            command.arg("/select,").arg(path);
-        } else {
-            command.arg(path);
+        if !select_file && path.is_dir() {
+            // A null verb honors the registered default folder action.
+            return open_path(path, None);
         }
-        command
+        Command::new("explorer.exe")
+            .arg("/select,")
+            .arg(path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -824,13 +824,13 @@ mod windows_shell {
         Ok(())
     }
 
-    pub fn open_path(path: &Path) -> Result<(), String> {
+    pub fn open_path(path: &Path, verb: Option<&str>) -> Result<(), String> {
         let file = wide(path.as_os_str());
-        let operation = wide(std::ffi::OsStr::new("open"));
+        let operation = verb.map(|value| wide(std::ffi::OsStr::new(value)));
         let code = unsafe {
             ShellExecuteW(
                 std::ptr::null_mut(),
-                operation.as_ptr(),
+                operation.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
                 file.as_ptr(),
                 std::ptr::null(),
                 std::ptr::null(),

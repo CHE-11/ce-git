@@ -5,6 +5,7 @@ import { listGithubGists } from "../../lib/git-client";
 import { collectRepos, messageOf, pickedFolderPath } from "../../lib/tree";
 import { Button } from "../Button";
 import { CloneListSkeleton } from "./CloneListSkeleton";
+import { RepoTypeSelector } from "./RepoTypeSelector";
 import { Dialog } from "./Dialog";
 
 const fieldClass =
@@ -15,7 +16,7 @@ type CloneGistDialogProps = {
   defaultParent?: string;
   onClose: () => void;
   onClone: (url: string, destination: string) => Promise<void>;
-  onOpenRepo: () => void;
+  onSwitch: () => void;
 };
 
 function folderNameFromUrl(url: string) {
@@ -50,7 +51,7 @@ function accountDomId(account: string) {
   return `clone-gist-account-${slug || "account"}`;
 }
 
-export function CloneGistDialog({ trees = [], defaultParent = "", onClose, onClone, onOpenRepo }: CloneGistDialogProps) {
+export function CloneGistDialog({ trees = [], defaultParent = "", onClose, onClone, onSwitch }: CloneGistDialogProps) {
   const [url, setUrl] = useState("");
   const [parent, setParent] = useState(defaultParent);
   const [name, setName] = useState("");
@@ -196,6 +197,7 @@ export function CloneGistDialog({ trees = [], defaultParent = "", onClose, onClo
 
   return (
     <Dialog id="clone-gist-dialog" title="Clone gist" open onClose={requestClose}>
+      <RepoTypeSelector value="Gist" disabled={cloning} onSwitch={onSwitch} />
       <form
         id="clone-gist-form"
         onSubmit={(event) => {
@@ -207,11 +209,6 @@ export function CloneGistDialog({ trees = [], defaultParent = "", onClose, onClo
           Choose a gist from a signed-in GitHub account, or paste a gist URL. If the new folder is not already under an
           open workspace folder, it is added to the tree.
         </p>
-        <div id="clone-gist-switch" className="mt-2">
-          <Button id="clone-gist-open-repo" variant="link" disabled={cloning} onClick={onOpenRepo}>
-            <span id="clone-gist-open-repo-label">Clone a repository instead</span>
-          </Button>
-        </div>
         {listError && !showPicker ? (
           <p id="clone-gist-list-error" className="mt-4 text-sm text-red-400">
             {listError}

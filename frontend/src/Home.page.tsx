@@ -1,3 +1,5 @@
+import { SyncActions } from "./components/SyncActions";
+import { WindowBar } from "./components/WindowBar";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
@@ -32,16 +34,13 @@ import { pathEquals, type RepoTreeFilter } from "./lib/tree";
 import { ActivityLog } from "./components/ActivityPanel/ActivityLog";
 import { CommandItem, CommandPalette } from "./components/CommandPalette/CommandPalette";
 import { StatusBar } from "./components/StatusBar/StatusBar";
-import { Toolbar } from "./components/Toolbar/Toolbar";
 
 export function HomePage() {
   const workspace = useWorkspace();
   const updates = useAppUpdate();
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
-  const [createRepoOpen, setCreateRepoOpen] = useState(false);
-  const [createGistOpen, setCreateGistOpen] = useState(false);
-  const [cloneRepoOpen, setCloneRepoOpen] = useState(false);
-  const [cloneGistOpen, setCloneGistOpen] = useState(false);
+  const [promptMenuOpen, setPromptMenuOpen] = useState(false);
+  const [repoDialog, setRepoDialog] = useState<"createRepo" | "createGist" | "cloneRepo" | "cloneGist" | null>(null);
   const [advancedSearchOpen, setAdvancedSearchOpen] = useState(false);
   const [treeFilter, setTreeFilter] = useState<RepoTreeFilter | null>(null);
   const [pendingAction, setPendingAction] = useState<"clear" | null>(null);
@@ -83,10 +82,10 @@ export function HomePage() {
     logs: workspace.logs,
     dialogs: {
       settings: settingsTab,
-      createRepo: createRepoOpen,
-      createGist: createGistOpen,
-      cloneRepo: cloneRepoOpen,
-      cloneGist: cloneGistOpen,
+      createRepo: repoDialog === "createRepo",
+      createGist: repoDialog === "createGist",
+      cloneRepo: repoDialog === "cloneRepo",
+      cloneGist: repoDialog === "cloneGist",
       advancedSearch: advancedSearchOpen,
       actions: actionsOpen,
       commands: commandsOpen,
@@ -169,24 +168,38 @@ export function HomePage() {
   };
   const createPrStatus = createPrRepo ? workspace.statuses[createPrRepo] : undefined;
   const hasRoots = workspace.rootPaths.length > 0;
+  const searchDisabled = busy || !hasRoots;
+
+  useEffect(() => {
+    function onSearchShortcut(event: KeyboardEvent) {
+      if (!event.ctrlKey || event.altKey || event.metaKey || event.key.toLowerCase() !== "f") return;
+      event.preventDefault();
+      if (searchDisabled || event.repeat || document.querySelector('[aria-modal="true"]')) return;
+      setAdvancedSearchOpen(true);
+    }
+
+    window.addEventListener("keydown", onSearchShortcut, true);
+    return () => window.removeEventListener("keydown", onSearchShortcut, true);
+  }, [searchDisabled]);
+
   const hasRepos = workspace.repos.length > 0;
   const hasSyncRepos = workspace.syncPaths.length > 0;
   const hasActive = workspace.activePath !== null;
-  let pullCount = 0;
-  let pushCount = 0;
   const dirtyCount = workspace.dirtyPaths.length;
-  for (const path of workspace.syncPaths) {
-    const status = workspace.statuses[path];
-    if (!status || status.error) {
-      continue;
+  function syncCounts(paths: string[]) {
+    let pullCount = 0;
+    let pushCount = 0;
+    for (const path of paths) {
+      const status = workspace.statuses[path];
+      if (!status || status.error) continue;
+      if (status.behind > 0) pullCount++;
+      if (status.ahead > 0) pushCount++;
     }
-    if (status.behind > 0) {
-      pullCount += 1;
-    }
-    if (status.ahead > 0) {
-      pushCount += 1;
-    }
+    return { pullCount, pushCount };
   }
+  const batchCounts = syncCounts(workspace.syncPaths);
+  const { pullCount, pushCount } = batchCounts;
+  const allCounts = workspace.selectionCount ? syncCounts(workspace.workspaceSyncPaths) : batchCounts;
   const syncRunning = pullPhase === "running" || pushPhase === "running";
   const syncActivity: "pull" | "push" | null =
     pullPhase === "running"
@@ -230,7 +243,7 @@ export function HomePage() {
       group: "Workspace",
       keywords: "new repo",
       disabled: busy,
-      run: () => setCreateRepoOpen(true),
+      run: () => setRepoDialog("createRepo"),
     },
     {
       id: "create-gist",
@@ -238,7 +251,7 @@ export function HomePage() {
       group: "Workspace",
       keywords: "new gist",
       disabled: busy,
-      run: () => setCreateGistOpen(true),
+      run: () => setRepoDialog("createGist"),
     },
     {
       id: "clone-repo",
@@ -246,7 +259,7 @@ export function HomePage() {
       group: "Workspace",
       keywords: "git clone",
       disabled: busy,
-      run: () => setCloneRepoOpen(true),
+      run: () => setRepoDialog("cloneRepo"),
     },
     {
       id: "clone-gist",
@@ -254,14 +267,14 @@ export function HomePage() {
       group: "Workspace",
       keywords: "git clone gist",
       disabled: busy,
-      run: () => setCloneGistOpen(true),
+      run: () => setRepoDialog("cloneGist"),
     },
     {
       id: "advanced-search",
       label: "Advanced search",
       group: "Workspace",
       keywords: "find file",
-      disabled: busy || !hasRoots,
+      disabled: searchDisabled,
       run: () => setAdvancedSearchOpen(true),
     },
     {
@@ -347,6 +360,13 @@ export function HomePage() {
       keywords: "folder ignore",
       disabled: busy,
       run: () => setSettingsTab("ignore"),
+    },
+    {
+      id: "settings-security",
+      label: "Security settings",
+      group: "Settings",
+      disabled: busy,
+      run: () => setSettingsTab("security"),
     },
     {
       id: "switch-branch",
@@ -471,41 +491,66 @@ export function HomePage() {
     }),
   ];
 
+  function menuCommand(id: string, label: string) {
+    const command = commands.find((item) => item.id === id)!;
+    return { id, label, disabled: command.disabled, run: command.run };
+  }
+
   return (
     <div id="app-shell" className="flex h-full flex-col bg-zinc-950 text-zinc-100">
-      <Toolbar
-        rootPaths={workspace.rootPaths}
-        repoCount={workspace.repos.length}
-        selectionCount={workspace.selectionCount}
-        hasSyncRepos={hasSyncRepos}
-        prompts={workspace.commitPrompts}
-        busy={busy}
-        generating={workspace.generating || workspace.generatingBox}
-        discovering={workspace.discovering}
-        showLabels={workspace.toolbarLabels}
-        onOpenAppSettings={() => setSettingsTab("app")}
-        onChooseFolder={() => void workspace.chooseFolder()}
-        onRefresh={() => void workspace.refresh()}
-        onAiCommitPrompt={workspace.startAiForDirty}
-        onAddRoot={() => void workspace.addRootFolder()}
-        onCreateNewRepo={() => setCreateRepoOpen(true)}
-        onCloneRepo={() => setCloneRepoOpen(true)}
-        onCreateNewGist={() => setCreateGistOpen(true)}
-        onCloneGist={() => setCloneGistOpen(true)}
-        onCommitClear={() => setPendingAction("clear")}
-        onAdvancedSearch={() => setAdvancedSearchOpen(true)}
-        onOpenActions={() => setActionsOpen(true)}
+      <WindowBar
+        menus={{
+          Workspace: [
+            menuCommand("open-folder", "Open Folder as Workspace"),
+            menuCommand("add-folder", "Add Folder to Workspace"),
+          ],
+          Git: [
+            menuCommand("create-repo", "New Repo"),
+            menuCommand("clone-repo", "Clone Repo"),
+            menuCommand("create-gist", "New Gist"),
+            menuCommand("clone-gist", "Clone Gist"),
+            {
+              id: "pull-all", label: "Pull All", count: allCounts.pullCount,
+              disabled: busy || !workspace.workspaceSyncPaths.length,
+              run: workspace.requestWorkspacePull,
+            },
+            {
+              id: "push-all", label: "Push All", count: allCounts.pushCount,
+              disabled: busy || !allCounts.pushCount,
+              run: workspace.requestWorkspacePush,
+            },
+            {
+              id: "ai-commits", label: "AI Commits", count: dirtyCount,
+              disabled: busy || workspace.generating || workspace.generatingBox || !dirtyCount,
+              run: () => setPromptMenuOpen(true),
+            },
+          ],
+        }}
+        settings={menuCommand("settings-app", "App settings")}
         onOpenCommands={() => setCommandsOpen(true)}
-        pullCount={pullCount}
-        pushCount={pushCount}
-        dirtyCount={dirtyCount}
-        onPullAll={workspace.requestPullAll}
-        onPushAll={workspace.requestPushAll}
-        syncActivity={syncActivity}
-        syncRunning={syncRunning}
-        syncFailed={syncFailed}
-        onOpenActivity={openSyncActivity}
-      />
+        onOpenActions={() => setActionsOpen(true)}
+        refresh={menuCommand("refresh", "Refresh")}
+        activity={syncActivity && { kind: syncActivity, running: syncRunning, failed: syncFailed, open: openSyncActivity }}
+        discovering={workspace.discovering}
+      >
+        <SyncActions
+          repoCount={workspace.repos.length}
+          selectionCount={workspace.selectionCount}
+          hasSyncRepos={hasSyncRepos}
+          prompts={workspace.commitPrompts}
+          busy={busy}
+          generating={workspace.generating || workspace.generatingBox}
+          onAiCommitPrompt={workspace.startAiForDirty}
+          onCommitClear={() => setPendingAction("clear")}
+          promptMenuOpen={promptMenuOpen}
+          setPromptMenuOpen={setPromptMenuOpen}
+          pullCount={pullCount}
+          pushCount={pushCount}
+          dirtyCount={dirtyCount}
+          onPullAll={workspace.requestPullAll}
+          onPushAll={workspace.requestPushAll}
+        />
+      </WindowBar>
       {workspace.error ? (
         <p id="app-error" className="border-b border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-300">
           {workspace.error}
@@ -716,6 +761,8 @@ export function HomePage() {
       <ActivityLog logs={workspace.logs} onClear={workspace.clearLogs} />
       <StatusBar
         rootPaths={workspace.rootPaths}
+        repoCount={workspace.repos.length}
+        selectionCount={workspace.selectionCount}
         branch={workspace.activeStatus?.branch ?? null}
         discovering={workspace.discovering}
         gitReady={workspace.gitReady}
@@ -812,43 +859,39 @@ export function HomePage() {
         />
       ) : null}
 
-      {createRepoOpen ? (
-        <CreateRepoDialog 
-          onClose={() => setCreateRepoOpen(false)} 
-          onCreate={workspace.createNewRepo} 
+      {repoDialog === "createRepo" ? (
+        <CreateRepoDialog
+          onSwitch={() => setRepoDialog("createGist")}
+          onClose={() => setRepoDialog(null)}
+          onCreate={workspace.createNewRepo}
         />
       ) : null}
 
-      {createGistOpen ? (
+      {repoDialog === "createGist" ? (
         <CreateGistDialog
-          onClose={() => setCreateGistOpen(false)}
+          onSwitch={() => setRepoDialog("createRepo")}
+          onClose={() => setRepoDialog(null)}
           onCreate={workspace.createNewGist}
         />
       ) : null}
 
-      {cloneRepoOpen ? (
+      {repoDialog === "cloneRepo" ? (
         <CloneRepoDialog
           trees={workspace.trees}
           defaultParent={workspace.rootPaths[0] ?? ""}
-          onClose={() => setCloneRepoOpen(false)}
+          onClose={() => setRepoDialog(null)}
           onClone={workspace.cloneRepo}
-          onOpenGist={() => {
-            setCloneRepoOpen(false);
-            setCloneGistOpen(true);
-          }}
+          onSwitch={() => setRepoDialog("cloneGist")}
         />
       ) : null}
 
-      {cloneGistOpen ? (
+      {repoDialog === "cloneGist" ? (
         <CloneGistDialog
           trees={workspace.trees}
           defaultParent={workspace.rootPaths[0] ?? ""}
-          onClose={() => setCloneGistOpen(false)}
+          onClose={() => setRepoDialog(null)}
           onClone={workspace.cloneRepo}
-          onOpenRepo={() => {
-            setCloneGistOpen(false);
-            setCloneRepoOpen(true);
-          }}
+          onSwitch={() => setRepoDialog("cloneRepo")}
         />
       ) : null}
 

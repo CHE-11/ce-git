@@ -882,7 +882,6 @@ export function SettingsDialog({
           zoom={zoom}
           theme={theme}
           colorMode={colorMode}
-          toolbarLabels={toolbarLabels}
           treeStyle={treeStyle}
           onTreeStyleChange={changeTreeStyle}
           defaultEditor={defaultEditor}
@@ -904,7 +903,6 @@ export function SettingsDialog({
           onZoomChange={(value) => setZoom(clampDialogZoom(value))}
           onThemeChange={chooseTheme}
           onColorModeChange={chooseColorMode}
-          onToolbarLabelsChange={setToolbarLabels}
           onDefaultEditorChange={setDefaultEditor}
           onMenuEditorChange={showMenuEditor}
           onRevealExe={() => void revealExe()}

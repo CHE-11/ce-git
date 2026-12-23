@@ -2,6 +2,7 @@ import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { messageOf, pickedFolderPath } from "../../lib/tree";
 import { Button } from "../Button";
+import { RepoTypeSelector } from "./RepoTypeSelector";
 import { Dialog } from "./Dialog";
 
 const fieldClass =
@@ -9,10 +10,11 @@ const fieldClass =
 
 type CreateRepoDialogProps = {
   onClose: () => void;
+  onSwitch: () => void;
   onCreate: (path: string) => Promise<void>;
 };
 
-export function CreateRepoDialog({ onClose, onCreate }: CreateRepoDialogProps) {
+export function CreateRepoDialog({ onClose, onCreate, onSwitch }: CreateRepoDialogProps) {
   const [folder, setFolder] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -61,6 +63,7 @@ export function CreateRepoDialog({ onClose, onCreate }: CreateRepoDialogProps) {
 
   return (
     <Dialog id="create-repo-dialog" title="Create repository" open onClose={requestClose}>
+      <RepoTypeSelector value="Repo" disabled={creating} onSwitch={onSwitch} />
       <form
         id="create-repo-form"
         onSubmit={(event) => {

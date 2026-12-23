@@ -101,7 +101,7 @@ function AppSkeleton() {
       <SkeletonSection
         id="settings-skeleton-app-appearance"
         title="Appearance"
-        hint="Text size, color mode, and toolbar labels apply as you change them. Save keeps the choice."
+        hint="Text size and color mode apply as you change them. Save keeps the choice."
       >
         <LineBone id="settings-skeleton-app-zoom-label" text="Text size" className="mb-1" textClassName="text-xs" width="w-16" />
         <div id="settings-skeleton-app-zoom-row" className="flex items-center gap-3">
@@ -136,16 +136,6 @@ function AppSkeleton() {
             text="Match system follows this computer's light or dark setting."
             className="mt-1"
             textClassName="text-xs"
-          />
-        </div>
-
-        <div id="settings-skeleton-app-toolbar" className="mt-4 flex items-center gap-2">
-          <Bone id="settings-skeleton-app-toolbar-box" className="size-4 shrink-0 rounded-sm" />
-          <LineBone
-            id="settings-skeleton-app-toolbar-label"
-            text="Show names under toolbar buttons"
-            textClassName="text-sm"
-            width="w-64"
           />
         </div>
 

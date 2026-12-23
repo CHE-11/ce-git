@@ -499,6 +499,7 @@ export function AdvancedSearchDialog({ open, trees, initialSelected, onClose, on
               <input
                 id="advanced-search-query"
                 type="search"
+                autoFocus
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search file contents"

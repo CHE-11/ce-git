@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { GistPublishOptions } from "../../../../types/git";
 import { messageOf, pickedFolderPath } from "../../lib/tree";
 import { Button } from "../Button";
+import { RepoTypeSelector } from "./RepoTypeSelector";
 import { Dialog } from "./Dialog";
 
 const fieldClass =
@@ -15,10 +16,11 @@ const VISIBILITY: { secret: boolean; label: string; hint: string }[] = [
 
 type CreateGistDialogProps = {
   onClose: () => void;
+  onSwitch: () => void;
   onCreate: (path: string, options: GistPublishOptions) => Promise<void>;
 };
 
-export function CreateGistDialog({ onClose, onCreate }: CreateGistDialogProps) {
+export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDialogProps) {
   const [folder, setFolder] = useState("");
   const [description, setDescription] = useState("");
   const [secret, setSecret] = useState(true);
@@ -73,6 +75,7 @@ export function CreateGistDialog({ onClose, onCreate }: CreateGistDialogProps) {
 
   return (
     <Dialog id="create-gist-dialog" title={creating ? "Creating gist" : "Create gist"} open onClose={requestClose}>
+      <RepoTypeSelector value="Gist" disabled={creating} onSwitch={onSwitch} />
       <form
         id="create-gist-form"
         onSubmit={(event) => {

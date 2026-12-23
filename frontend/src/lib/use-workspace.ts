@@ -286,6 +286,10 @@ export function useWorkspace() {
   const batchPaths = selectionCount ? selectedPaths : repoPaths;
   const dirtyPaths = batchPaths.filter((path) => statuses[path]?.dirty);
   const syncPaths = useMemo(() => batchPaths.filter((path) => !statuses[path]?.localOnly), [batchPaths, statuses]);
+  const workspaceSyncPaths = useMemo(
+    () => selectionCount ? repoPaths.filter((path) => !statuses[path]?.localOnly) : syncPaths,
+    [selectionCount, repoPaths, statuses, syncPaths],
+  );
 
   useEffect(() => {
     repoPathsRef.current = repoPaths;
@@ -2093,6 +2097,9 @@ export function useWorkspace() {
     selectionCount,
     dirtyPaths,
     syncPaths,
+    workspaceSyncPaths,
+    requestWorkspacePull: () => requestPull(workspaceSyncPaths),
+    requestWorkspacePush: () => requestPush(workspaceSyncPaths),
     statuses,
     selectedPaths,
     activePath,

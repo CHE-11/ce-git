@@ -36,7 +36,6 @@ type AppSettingsTabProps = {
   zoom: number;
   theme: ThemeId;
   colorMode: ColorMode;
-  toolbarLabels: boolean;
   treeStyle: TreeStyle;
   defaultEditor: EditorId;
   menuEditors: readonly EditorId[];
@@ -48,7 +47,6 @@ type AppSettingsTabProps = {
   onZoomChange: (zoom: number) => void;
   onThemeChange: (theme: ThemeId) => void;
   onColorModeChange: (colorMode: ColorMode) => void;
-  onToolbarLabelsChange: (toolbarLabels: boolean) => void;
   onTreeStyleChange: (patch: Partial<TreeStyle>) => void;
   onDefaultEditorChange: (editor: EditorId) => void;
   onMenuEditorChange: (editor: EditorId, shown: boolean) => void;
@@ -72,7 +70,6 @@ export function AppSettingsTab({
   zoom,
   theme,
   colorMode,
-  toolbarLabels,
   treeStyle,
   defaultEditor,
   menuEditors,
@@ -84,7 +81,6 @@ export function AppSettingsTab({
   onZoomChange,
   onThemeChange,
   onColorModeChange,
-  onToolbarLabelsChange,
   onTreeStyleChange,
   onDefaultEditorChange,
   onMenuEditorChange,
@@ -408,7 +404,7 @@ export function AppSettingsTab({
         <SettingsSection
           id="app-settings-appearance"
           title="Appearance"
-          hint="Text size, color mode, and toolbar labels apply as you change them. Save keeps the choice."
+          hint="Text size and color mode apply as you change them. Save keeps the choice."
         >
           <label id="app-settings-zoom-label" htmlFor="app-settings-zoom" className="mb-1 block text-xs font-medium text-zinc-400">
             Text size
@@ -465,18 +461,6 @@ export function AppSettingsTab({
               Match system follows this computer's light or dark setting.
             </p>
           </div>
-
-          <label id="app-settings-toolbar-labels" className="mt-4 flex items-center gap-2 text-sm text-zinc-200">
-            <input
-              id="app-settings-toolbar-labels-input"
-              type="checkbox"
-              checked={toolbarLabels}
-              disabled={busy}
-              onChange={(event) => onToolbarLabelsChange(event.target.checked)}
-              className="size-4 accent-sky-500 disabled:opacity-50"
-            />
-            <span id="app-settings-toolbar-labels-text">Show names under toolbar buttons</span>
-          </label>
 
           <div id="app-settings-theme-block" className="mt-4">
             <label id="app-settings-theme-label" className="mb-1 block text-xs font-medium text-zinc-400">

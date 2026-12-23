@@ -395,6 +395,22 @@ mod tests {
     }
 
     #[test]
+    fn pull_skips_missing_origin_but_reports_unreachable_origin() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let repo = PathBuf::from("target").join(format!("pull-origin-{nanos}"));
+        init_repo(&repo);
+        run_git(&repo, &["commit", "--allow-empty", "-m", "initial"]);
+        assert!(matches!(pull_default(&repo), Outcome::Skipped(_)));
+
+        run_git(&repo, &["remote", "add", "upstream", "./missing.git"]);
+        assert!(matches!(pull_default(&repo), Outcome::Skipped(_)));
+
+        run_git(&repo, &["remote", "rename", "upstream", "origin"]);
+        assert!(matches!(pull_default(&repo), Outcome::Failed(_)));
+        fs::remove_dir_all(repo).unwrap();
+    }
+
+    #[test]
     fn pull_fast_forwards_default_branch_without_switching() {
         let tmp = scratch("pull");
         let bare = tmp.join("origin.git");

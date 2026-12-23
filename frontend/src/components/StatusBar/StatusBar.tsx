@@ -6,6 +6,8 @@ import { baseName } from "../../lib/tree";
 
 type StatusBarProps = {
   rootPaths: string[];
+  repoCount: number;
+  selectionCount: number;
   branch: string | null;
   discovering: boolean;
   gitReady: boolean;
@@ -19,7 +21,7 @@ function Divider({ id }: { id: string }) {
   return <span id={id} className="h-3 w-px shrink-0 bg-zinc-700" aria-hidden="true" />;
 }
 
-export function StatusBar({ rootPaths, branch, discovering, gitReady, updateVersion, onUpdate, onBranch, branchDisabled = false }: StatusBarProps) {
+export function StatusBar({ rootPaths, repoCount, selectionCount, branch, discovering, gitReady, updateVersion, onUpdate, onBranch, branchDisabled = false }: StatusBarProps) {
   const zoom = useFontZoom();
   const [version, setVersion] = useState<string | null>(null);
 
@@ -89,14 +91,14 @@ export function StatusBar({ rootPaths, branch, discovering, gitReady, updateVers
             )}
           </>
         ) : null}
+        <Divider id="status-sep-repos" />
         {discovering ? (
-          <>
-            <Divider id="status-sep-scanning" />
-            <span id="status-scanning" className="shrink-0 text-zinc-400">
-              Scanning…
-            </span>
-          </>
-        ) : null}
+          <span id="status-scanning" className="shrink-0">Scanning…</span>
+        ) : (
+          <span id="status-repo-count" className="shrink-0 tabular-nums">
+            {selectionCount ? `${selectionCount} selected` : `${repoCount} ${repoCount === 1 ? "repo" : "repos"}`}
+          </span>
+        )}
         {gitReady ? null : (
           <>
             <Divider id="status-sep-git" />

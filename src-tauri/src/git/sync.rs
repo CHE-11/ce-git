@@ -95,16 +95,25 @@ pub fn pull_default(path: &Path) -> Outcome {
         return Outcome::Failed(error);
     }
 
+    let has_origin = origin_url(path).is_some();
     // A pull that already stopped on conflicts should come back to the same choice
     // instead of being reported as an ordinary dirty tree.
     if merge_in_progress(path) {
-        let branch = resolve_default_branch(path).unwrap_or_else(|_| "main".into());
+        let branch = if has_origin {
+            resolve_default_branch(path).ok()
+        } else {
+            super::status::local_default_branch(path)
+        }
+        .unwrap_or_else(|| "main".into());
         let head = current_branch(path)
             .map(|current| current.name)
             .unwrap_or_else(|_| "HEAD".into());
         return conflict_outcome(path, &head, &branch);
     }
 
+    if !has_origin {
+        return Outcome::Skipped("No origin remote configured".into());
+    }
     let branch = match resolve_default_branch(path) {
         Ok(branch) => branch,
         Err(error) => return Outcome::Failed(error),

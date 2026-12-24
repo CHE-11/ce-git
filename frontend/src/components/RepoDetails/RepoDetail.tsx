@@ -188,6 +188,14 @@ export function RepoDetail({
   // The notice is for an undo recorded during this visit. Older steps stay in the repository menu.
   const showUndoBanner = undo !== null && undo.createdAt >= visitStartedAt.current && undoKey !== dismissedUndo;
   useEffect(() => {
+    if (!showUndoBanner || undo?.action !== "discard-change") {
+      return;
+    }
+    const timer = window.setTimeout(() => setDismissedUndo(undoKey), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [path, showUndoBanner, undo?.action, undoKey]);
+
+  useEffect(() => {
     if (stashId && !stashes.some((stash) => stash.id === stashId)) {
       setStashId(null);
     }

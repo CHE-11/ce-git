@@ -786,7 +786,7 @@ export function RepoTree({
             <Dialog
               id={pending.kind === "delete" ? "delete-folder-dialog" : "close-root-dialog"}
               title={
-                pending.kind === "delete" ? `Delete ${pending.node.name}` : `Close ${pending.node.name}`
+                pending.kind === "delete" ? `Delete ${pending.node.name}` : `Remove ${pending.node.name} from tree?`
               }
               open
               onClose={() => setPending(null)}
@@ -821,7 +821,9 @@ export function RepoTree({
               ) : (
                 <>
                   <p id="close-root-copy" className="text-sm text-zinc-300">
-                    Close this workspace folder? Files stay on disk. Use Add folder to reopen it.
+                    {pending.node.kind === "repo"
+                      ? "The repository and its Git history stay on disk. Use Add folder to add it back."
+                      : "Files stay on disk. Use Add folder to restore this folder to the tree."}
                   </p>
                   <p id="close-root-path" className="mt-2 break-all font-mono text-xs text-zinc-500">
                     {pending.node.path}
@@ -840,7 +842,7 @@ export function RepoTree({
                         onCloseRoot(path);
                       }}
                     >
-                      <span id="close-root-confirm-label">Close folder</span>
+                      <span id="close-root-confirm-label">Remove from tree</span>
                     </Button>
                   </div>
                 </>

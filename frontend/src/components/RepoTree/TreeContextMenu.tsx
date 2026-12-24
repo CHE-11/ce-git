@@ -83,17 +83,25 @@ export function TreeContextMenu({
     >
 
       {isRepo ? (
-        <>
-          <ContextMenuItem
-            id="tree-context-view-repo"
-            icon={<FolderTree id="tree-context-view-repo-glyph" aria-hidden="true" />}
-            label="Open"
-            title="Browse this repository's files"
-            onClick={onViewRepo}
-          />
-          <ContextMenuSeparator id="tree-context-separator-view-repo" />
-        </>
+        <ContextMenuItem
+          id="tree-context-view-repo"
+          icon={<FolderTree id="tree-context-view-repo-glyph" aria-hidden="true" />}
+          label="Open"
+          title="Browse this repository's files"
+          onClick={onViewRepo}
+        />
       ) : null}
+      {isRoot ? (
+        <ContextMenuItem
+          id="tree-context-close-root"
+          icon={<FolderMinus id="tree-context-close-root-glyph" aria-hidden="true" />}
+          label={isRepo ? "Remove repository from tree" : "Remove from tree"}
+          title="Remove this entry from the tree. Files stay on disk."
+          disabled={actionsDisabled}
+          onClick={onCloseRoot}
+        />
+      ) : null}
+      {isRepo || isRoot ? <ContextMenuSeparator id="tree-context-separator-view-repo" /> : null}
 
       {editors.map((editor) => (
         <ContextMenuItem
@@ -179,27 +187,20 @@ export function TreeContextMenu({
         </>
       ) : null}
 
-      {isRoot && !isRepo ? (
-        <ContextMenuItem
-          id="tree-context-close-root"
-          icon={<FolderMinus id="tree-context-close-root-glyph" aria-hidden="true" />}
-          label="Close folder"
-          title="Close this workspace folder. Files stay on disk."
-          disabled={actionsDisabled}
-          onClick={onCloseRoot}
-        />
+      {!isRoot ? (
+        <>
+          <ContextMenuSeparator id="tree-context-separator-delete" />
+          <ContextMenuItem
+            id="tree-context-delete"
+            icon={<Trash2 id="tree-context-delete-glyph" aria-hidden="true" />}
+            label="Delete"
+            title="Move this folder to the Recycle Bin"
+            disabled={actionsDisabled}
+            danger
+            onClick={onDelete}
+          />
+        </>
       ) : null}
-      <ContextMenuSeparator id="tree-context-separator-delete" />
-
-      <ContextMenuItem
-        id="tree-context-delete"
-        icon={<Trash2 id="tree-context-delete-glyph" aria-hidden="true" />}
-        label="Delete"
-        title={isRoot ? "An open folder cannot be deleted" : "Move this folder to the Recycle Bin"}
-        disabled={actionsDisabled || isRoot}
-        danger
-        onClick={onDelete}
-      />
     </ContextMenu>
   );
 }

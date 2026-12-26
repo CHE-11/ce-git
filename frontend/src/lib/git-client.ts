@@ -17,6 +17,7 @@ import type {
   DirEntry,
   DirSearch,
   DirtyChoice,
+  ChangeTextSearch,
   FileChange,
   FilePatch,
   GeneratedCommit,
@@ -190,6 +191,10 @@ export function repoDiff(path: string) {
 
 export function fileDiff(path: string, file: FileChange) {
   return invoke<FilePatch>("file_diff", { path, file });
+}
+
+export function searchChangeText(path: string, query: string) {
+  return invoke<ChangeTextSearch>("search_change_text", { path, query });
 }
 
 export function listBranches(repo: string, includeTracked = false) {

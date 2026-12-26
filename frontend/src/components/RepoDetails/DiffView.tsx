@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { splitRevealIndex, unifiedRevealIndex, type DiffReveal } from "../../lib/diff-reveal";
 import { readDiffLayout, storeDiffLayout, type DiffLayout } from "../../lib/diff-layout";
 import { splitRows, type SplitRow, type SplitSide } from "../../lib/split-diff";
 
@@ -9,6 +10,7 @@ type DiffViewProps = {
   truncated: boolean;
   filePath: string | null;
   placeholder?: string;
+  reveal?: DiffReveal | null;
 };
 
 const LAYOUTS: { id: DiffLayout; label: string; title: string }[] = [
@@ -51,28 +53,75 @@ function sideClass(row: SplitRow, side: "left" | "right") {
   return "text-zinc-300";
 }
 
-function SplitCells({ idPrefix, row, index, value, side }: { idPrefix: string; row: SplitRow; index: number; value: SplitSide | null; side: "left" | "right" }) {
+function SplitCells({
+  idPrefix,
+  row,
+  index,
+  value,
+  side,
+  revealed,
+}: {
+  idPrefix: string;
+  row: SplitRow;
+  index: number;
+  value: SplitSide | null;
+  side: "left" | "right";
+  revealed: boolean;
+}) {
   const tone = sideClass(row, side);
   return (
     <>
       <span
         id={`${idPrefix}diff-split-${side}-number-${index}`}
-        className={cn("pr-2 text-right text-zinc-600 select-none", tone, side === "right" && "border-l border-zinc-800")}
+        className={cn(
+          "pr-2 text-right text-zinc-600 select-none",
+          tone,
+          side === "right" && "border-l border-zinc-800",
+          revealed && "bg-sky-500/25",
+        )}
       >
         {value?.line ?? ""}
       </span>
-      <span id={`${idPrefix}diff-split-${side}-text-${index}`} className={cn("min-w-0 pr-3 break-all whitespace-pre-wrap", tone)}>
+      <span
+        id={`${idPrefix}diff-split-${side}-text-${index}`}
+        className={cn("min-w-0 pr-3 break-all whitespace-pre-wrap", tone, revealed && "bg-sky-500/25")}
+      >
         {value && value.text.length > 0 ? value.text : " "}
       </span>
     </>
   );
 }
 
-function SplitView({ idPrefix, rows, filePath }: { idPrefix: string; rows: SplitRow[]; filePath: string | null }) {
+function SplitView({
+  idPrefix,
+  rows,
+  filePath,
+  revealIndex,
+  revealToken,
+}: {
+  idPrefix: string;
+  rows: SplitRow[];
+  filePath: string | null;
+  revealIndex: number | null;
+  revealToken: number | null;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (revealIndex === null) {
+      return;
+    }
+    const target =
+      scroller.current?.querySelector(`#${CSS.escape(`${idPrefix}diff-split-right-text-${revealIndex}`)}`) ??
+      scroller.current?.querySelector(`#${CSS.escape(`${idPrefix}diff-split-left-text-${revealIndex}`)}`);
+    target?.scrollIntoView({ block: "center" });
+  }, [idPrefix, revealIndex, revealToken, rows]);
+
   return (
     <div
       id={`${idPrefix}diff-view-split`}
       key={filePath ?? "diff"}
+      ref={scroller}
       className="min-h-0 flex-1 overflow-auto px-3 pb-3 font-mono text-xs leading-5"
     >
       <div id={`${idPrefix}diff-split-grid`} className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)]">
@@ -91,9 +140,27 @@ function SplitView({ idPrefix, rows, filePath }: { idPrefix: string; rows: Split
               {row.text.length > 0 ? row.text : " "}
             </div>
           ) : (
-            <div id={`${idPrefix}diff-split-row-${index}`} key={`diff-split-${index}`} className="contents">
-              <SplitCells idPrefix={idPrefix} row={row} index={index} value={row.left} side="left" />
-              <SplitCells idPrefix={idPrefix} row={row} index={index} value={row.right} side="right" />
+            <div
+              id={`${idPrefix}diff-split-row-${index}`}
+              key={`diff-split-${index}`}
+              className="contents"
+            >
+              <SplitCells
+                idPrefix={idPrefix}
+                row={row}
+                index={index}
+                value={row.left}
+                side="left"
+                revealed={index === revealIndex}
+              />
+              <SplitCells
+                idPrefix={idPrefix}
+                row={row}
+                index={index}
+                value={row.right}
+                side="right"
+                revealed={index === revealIndex}
+              />
             </div>
           ),
         )}
@@ -102,10 +169,21 @@ function SplitView({ idPrefix, rows, filePath }: { idPrefix: string; rows: Split
   );
 }
 
-export function DiffView({ idPrefix = "", patch, truncated, filePath, placeholder }: DiffViewProps) {
+export function DiffView({ idPrefix = "", patch, truncated, filePath, placeholder, reveal = null }: DiffViewProps) {
   const [layout, setLayout] = useState<DiffLayout>(readDiffLayout);
   const lines = patch.length > 0 ? patch.split("\n") : [];
   const rows = useMemo(() => (layout === "split" && patch.length > 0 ? splitRows(patch) : []), [layout, patch]);
+  const unifiedIndex = reveal && patch.length > 0 ? unifiedRevealIndex(patch, reveal) : null;
+  const splitIndex = reveal && rows.length > 0 ? splitRevealIndex(rows, reveal) : null;
+  const unifiedScroller = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (layout !== "unified" || unifiedIndex === null) {
+      return;
+    }
+    const target = unifiedScroller.current?.querySelector(`#${CSS.escape(`${idPrefix}diff-line-${unifiedIndex}`)}`);
+    target?.scrollIntoView({ block: "center" });
+  }, [idPrefix, layout, reveal?.token, unifiedIndex, patch]);
 
   return (
     <section id={`${idPrefix}diff-panel`} className="flex min-w-0 flex-1 flex-col">
@@ -154,15 +232,26 @@ export function DiffView({ idPrefix = "", patch, truncated, filePath, placeholde
           {placeholder ?? (filePath ? "No diff for this file." : "No diff to show.")}
         </p>
       ) : layout === "split" ? (
-        <SplitView idPrefix={idPrefix} rows={rows} filePath={filePath} />
+        <SplitView
+          idPrefix={idPrefix}
+          rows={rows}
+          filePath={filePath}
+          revealIndex={splitIndex}
+          revealToken={reveal?.token ?? null}
+        />
       ) : (
         <pre
           id={`${idPrefix}diff-view`}
           key={filePath ?? "diff"}
+          ref={unifiedScroller}
           className="min-h-0 flex-1 overflow-auto px-3 pb-3 font-mono text-xs leading-5"
         >
           {lines.map((line, index) => (
-            <div id={`${idPrefix}diff-line-${index}`} key={`diff-line-${index}`} className={cn("whitespace-pre", lineClass(line))}>
+            <div
+              id={`${idPrefix}diff-line-${index}`}
+              key={`diff-line-${index}`}
+              className={cn("whitespace-pre", lineClass(line), index === unifiedIndex && "bg-sky-500/25")}
+            >
               {line.length > 0 ? line : " "}
             </div>
           ))}

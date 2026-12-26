@@ -208,6 +208,23 @@ export interface FilePatch {
   truncated: boolean;
 }
 
+export interface ChangeTextSnippet {
+  line: number;
+  text: string;
+  kind: "added" | "removed" | "untracked" | string;
+}
+
+export interface ChangeTextHit {
+  path: string;
+  matchCount: number;
+  snippets: ChangeTextSnippet[];
+}
+
+export interface ChangeTextSearch {
+  hits: ChangeTextHit[];
+  truncated: boolean;
+}
+
 export type BatchAction = "pull" | "push" | "commit" | "publish" | "pull-request";
 
 export type RepoVisibility = "private" | "public" | "internal";

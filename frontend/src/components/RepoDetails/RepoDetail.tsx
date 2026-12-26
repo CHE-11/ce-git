@@ -1,6 +1,7 @@
 import { ArrowDownToLine, ArrowUpToLine, ChevronDown, ChevronsDownUp, ChevronsUpDown, GitGraph as GitGraphIcon, GitPullRequest, GitPullRequestCreate, Loader2, RefreshCw, Shield, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { AiPrompts, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
+import type { AiPrompts, ChangeTextSnippet, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashFile, StashFileView, StashKeepSource, UndoSummary } from "../../../../types/git";
+import type { DiffReveal } from "../../lib/diff-reveal";
 import type { EditorId } from "../../lib/editors";
 import { fileDiff, stashFileSides, stashFiles as listStashFiles } from "../../lib/git-client";
 import { patchForPath } from "../../lib/diff";
@@ -163,6 +164,7 @@ export function RepoDetail({
   const undoKey = undo ? `${undo.createdAt}:${undo.label}` : null;
   const visitStartedAt = useRef(Math.floor(Date.now() / 1000));
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [diffReveal, setDiffReveal] = useState<DiffReveal | null>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [headerCollapsed, setHeaderCollapsed] = useState(false);
   const [stashId, setStashId] = useState<string | null>(null);
@@ -179,6 +181,7 @@ export function RepoDetail({
     visitStartedAt.current = Math.floor(Date.now() / 1000);
     setDismissedUndo(null);
     setSelectedPath(null);
+    setDiffReveal(null);
     setPublishOpen(false);
     setStashId(null);
     setStashFileList([]);
@@ -570,7 +573,10 @@ export function RepoDetail({
                   stashFiles={stashFileList}
                   stashFilesLoading={stashFilesLoading}
                   selectedStashPath={stashFilePath}
-                  onSelect={setSelectedPath}
+                  onSelect={(next, reveal?: ChangeTextSnippet) => {
+                    setSelectedPath(next);
+                    setDiffReveal(reveal ? { ...reveal, token: Date.now() } : null);
+                  }}
                   onShowFile={() => setStashId(null)}
                   onSelectStash={setStashId}
                   onSelectStashFile={setStashFilePath}
@@ -599,6 +605,7 @@ export function RepoDetail({
                     truncated={viewPatch.truncated}
                     filePath={selectedFile?.path ?? null}
                     placeholder={viewLoading ? "Loading diff…" : undefined}
+                    reveal={diffReveal}
                   />
                 )}
               </>

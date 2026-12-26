@@ -1,6 +1,6 @@
 [package]
 name = "ce-git"
-version = "1.0.107"
+version = "1.0.108"
 description = "Nested git client"
 authors = ["you"]
 edition = "2024"

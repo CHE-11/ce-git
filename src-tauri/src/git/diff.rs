@@ -755,6 +755,219 @@ pub fn ensure_repo(path: &Path) -> Result<(), String> {
     }
 }
 
+const MAX_CHANGE_HITS: usize = 300;
+const MAX_CHANGE_SNIPPETS: usize = 3;
+const MAX_CHANGE_SNIPPET: usize = 180;
+const MAX_UNTRACKED_SEARCH_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeTextSnippet {
+    pub line: u32,
+    pub text: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeTextHit {
+    pub path: String,
+    pub match_count: u32,
+    pub snippets: Vec<ChangeTextSnippet>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangeTextSearch {
+    pub hits: Vec<ChangeTextHit>,
+    pub truncated: bool,
+}
+
+/// Search the added, removed, and untracked text of the current working-tree changes.
+pub fn search_change_text(repo: &Path, query: &str) -> Result<ChangeTextSearch, String> {
+    ensure_repo(repo)?;
+    let needle = query.trim();
+    if needle.is_empty() {
+        return Ok(ChangeTextSearch {
+            hits: Vec::new(),
+            truncated: false,
+        });
+    }
+    let needle = needle.to_lowercase();
+    let porcelain = git_read(repo, &["status", "--porcelain=v1", "-uall"])?;
+    let files = parse_porcelain(&porcelain);
+    let mut hits = Vec::new();
+    let mut truncated = false;
+
+    std::thread::scope(|scope| {
+        for chunk in files.chunks(8) {
+            let handles: Vec<_> = chunk
+                .iter()
+                .map(|file| {
+                    let needle = needle.as_str();
+                    scope.spawn(move || search_one_change(repo, file, needle))
+                })
+                .collect();
+            for handle in handles {
+                let Ok(Some(hit)) = handle.join() else {
+                    continue;
+                };
+                if hits.len() >= MAX_CHANGE_HITS {
+                    truncated = true;
+                    break;
+                }
+                hits.push(hit);
+            }
+            if truncated {
+                break;
+            }
+        }
+    });
+
+    Ok(ChangeTextSearch { hits, truncated })
+}
+
+fn search_one_change(repo: &Path, file: &FileChange, needle: &str) -> Option<ChangeTextHit> {
+    if file.status == "untracked" {
+        return search_untracked(repo, &file.path, needle);
+    }
+    let patch = file_diff(repo, file).ok()?;
+    let (match_count, snippets) = search_patch_lines(&patch.patch, needle, MAX_CHANGE_SNIPPETS);
+    if match_count == 0 {
+        None
+    } else {
+        Some(ChangeTextHit {
+            path: file.path.clone(),
+            match_count,
+            snippets,
+        })
+    }
+}
+
+fn search_untracked(repo: &Path, relative: &str, needle: &str) -> Option<ChangeTextHit> {
+    let (text, _) = read_untracked_search_text(&repo.join(relative))?;
+    let mut match_count = 0u32;
+    let mut snippets = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        if !line.to_lowercase().contains(needle) {
+            continue;
+        }
+        match_count = match_count.saturating_add(1);
+        if snippets.len() < MAX_CHANGE_SNIPPETS {
+            snippets.push(ChangeTextSnippet {
+                line: (index as u32).saturating_add(1),
+                text: clip_snippet(line),
+                kind: "untracked".into(),
+            });
+        }
+    }
+    if match_count == 0 {
+        None
+    } else {
+        Some(ChangeTextHit {
+            path: relative.to_string(),
+            match_count,
+            snippets,
+        })
+    }
+}
+
+fn read_untracked_search_text(path: &Path) -> Option<(String, bool)> {
+    if path.is_dir() {
+        return None;
+    }
+    let bytes = fs::read(path).ok()?;
+    if bytes.iter().take(8000).any(|byte| *byte == 0) {
+        return None;
+    }
+    let truncated = bytes.len() > MAX_UNTRACKED_SEARCH_BYTES;
+    let slice = if truncated {
+        &bytes[..MAX_UNTRACKED_SEARCH_BYTES]
+    } else {
+        &bytes
+    };
+    Some((String::from_utf8_lossy(slice).into_owned(), truncated))
+}
+
+fn search_patch_lines(
+    patch: &str,
+    needle: &str,
+    snippet_limit: usize,
+) -> (u32, Vec<ChangeTextSnippet>) {
+    let mut match_count = 0u32;
+    let mut snippets = Vec::new();
+    let mut old_line = 0u32;
+    let mut new_line = 0u32;
+    let mut in_hunk = false;
+
+    for raw in patch.lines() {
+        if let Some((old_start, new_start)) = parse_hunk_starts(raw) {
+            old_line = old_start;
+            new_line = new_start;
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk || raw.starts_with('\\') {
+            continue;
+        }
+        let (kind, text, line) = if let Some(text) = raw.strip_prefix('+') {
+            let line = new_line;
+            new_line = new_line.saturating_add(1);
+            ("added", text, line)
+        } else if let Some(text) = raw.strip_prefix('-') {
+            let line = old_line;
+            old_line = old_line.saturating_add(1);
+            ("removed", text, line)
+        } else {
+            old_line = old_line.saturating_add(1);
+            new_line = new_line.saturating_add(1);
+            continue;
+        };
+        if !text.to_lowercase().contains(needle) {
+            continue;
+        }
+        match_count = match_count.saturating_add(1);
+        if snippets.len() < snippet_limit {
+            snippets.push(ChangeTextSnippet {
+                line,
+                text: clip_snippet(text),
+                kind: kind.into(),
+            });
+        }
+    }
+    (match_count, snippets)
+}
+
+fn parse_hunk_starts(line: &str) -> Option<(u32, u32)> {
+    let rest = line.strip_prefix("@@ ")?;
+    let old = rest.strip_prefix('-')?;
+    let (old_start, rest) = take_u32(old)?;
+    let rest = rest.strip_prefix(',').map_or(rest, |value| {
+        take_u32(value).map(|(_, next)| next).unwrap_or(value)
+    });
+    let rest = rest.strip_prefix(" +")?;
+    let (new_start, _) = take_u32(rest)?;
+    Some((old_start, new_start))
+}
+
+fn take_u32(input: &str) -> Option<(u32, &str)> {
+    let digits = input.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return None;
+    }
+    let value = input[..digits].parse().ok()?;
+    Some((value, &input[digits..]))
+}
+
+fn clip_snippet(text: &str) -> String {
+    let trimmed = text.trim_end_matches(['\r', '\n']);
+    if trimmed.chars().count() <= MAX_CHANGE_SNIPPET {
+        return trimmed.to_string();
+    }
+    let clipped: String = trimmed.chars().take(MAX_CHANGE_SNIPPET).collect();
+    format!("{clipped}…")
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1075,5 +1288,72 @@ mod tests {
         assert!(error.contains("Nothing to commit"), "{error}");
 
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_change_text_finds_added_removed_and_untracked_lines() {
+        let root = scratch("search-change-text");
+        init_repo(&root);
+        fs::write(root.join("keep.txt"), "alpha\nkeep-me\n").unwrap();
+        fs::write(root.join("gone.txt"), "remove-this-token\n").unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "initial"]);
+        fs::write(root.join("keep.txt"), "alpha\nkeep-me\nbrand-new-token\n").unwrap();
+        fs::remove_file(root.join("gone.txt")).unwrap();
+        fs::write(root.join("fresh.txt"), "untracked-token\n").unwrap();
+
+        let added = super::search_change_text(&root, "BRAND-NEW").unwrap();
+        assert_eq!(added.hits.len(), 1);
+        assert_eq!(added.hits[0].path, "keep.txt");
+        assert_eq!(added.hits[0].snippets[0].kind, "added");
+        assert!(added.hits[0].snippets[0].text.contains("brand-new-token"));
+
+        let removed = super::search_change_text(&root, "remove-this-token").unwrap();
+        assert_eq!(removed.hits.len(), 1);
+        assert_eq!(removed.hits[0].path, "gone.txt");
+        assert_eq!(removed.hits[0].snippets[0].kind, "removed");
+
+        let untracked = super::search_change_text(&root, "untracked-token").unwrap();
+        assert_eq!(untracked.hits.len(), 1);
+        assert_eq!(untracked.hits[0].path, "fresh.txt");
+        assert_eq!(untracked.hits[0].snippets[0].kind, "untracked");
+
+        let unchanged = super::search_change_text(&root, "keep-me").unwrap();
+        assert!(unchanged.hits.is_empty());
+
+        let filename_only = super::search_change_text(&root, "keep.txt").unwrap();
+        assert!(filename_only.hits.is_empty());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn search_change_text_finds_a_file_past_the_repo_patch_limit() {
+        let root = scratch("search-change-limit");
+        init_repo(&root);
+        let big = "A".repeat(super::UI_DIFF_LIMIT + 10_000);
+        fs::write(root.join("a big.txt"), &big).unwrap();
+        fs::write(root.join("z gone.txt"), "hidden-needle\n").unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "initial"]);
+        fs::remove_file(root.join("a big.txt")).unwrap();
+        fs::remove_file(root.join("z gone.txt")).unwrap();
+
+        let diff = repo_diff(&root).unwrap();
+        assert!(diff.truncated);
+        assert!(!diff.patch.contains("hidden-needle"));
+
+        let found = super::search_change_text(&root, "hidden-needle").unwrap();
+        assert_eq!(found.hits.len(), 1);
+        assert_eq!(found.hits[0].path, "z gone.txt");
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hunk_header_reads_start_lines() {
+        assert_eq!(super::parse_hunk_starts("@@ -12,5 +18,7 @@ fn main"), Some((12, 18)));
+        assert_eq!(super::parse_hunk_starts("@@ -1 +1 @@"), Some((1, 1)));
+        assert_eq!(super::parse_hunk_starts("@@ -0,0 +1,3 @@"), Some((0, 1)));
     }
 }

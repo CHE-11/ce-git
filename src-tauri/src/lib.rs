@@ -190,6 +190,11 @@ async fn file_diff(path: String, file: git::FileChange) -> Result<git::FilePatch
 }
 
 #[tauri::command]
+async fn search_change_text(path: String, query: String) -> Result<git::ChangeTextSearch, String> {
+    spawn_git(move || git::search_change_text(Path::new(&path), &query)).await?
+}
+
+#[tauri::command]
 async fn repo_graph(path: String, limit: u32) -> Result<git::RepoGraph, String> {
     spawn_git(move || git::repo_graph(Path::new(&path), limit)).await?
 }
@@ -1142,6 +1147,7 @@ pub fn run() {
             repo_statuses,
             repo_diff,
             file_diff,
+            search_change_text,
             repo_graph,
             commit_diff,
             list_branches,

@@ -1,5 +1,5 @@
 import Fuse from "fuse.js";
-import { ChevronDown, Search, Undo2, X } from "lucide-react";
+import { ChevronDown, Undo2 } from "lucide-react";
 import {
   useEffect,
   useMemo,
@@ -9,16 +9,25 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { FileChange, StashEntry, StashFile } from "../../../../../types/git";
+import type { ChangeTextHit, ChangeTextSnippet, FileChange, StashEntry, StashFile } from "../../../../../types/git";
+import {
+  fileMatchesStatus,
+  readStoredSearchMode,
+  searchEmptyCopy,
+  storeSearchMode,
+  type ChangeSearchMode,
+  type ChangeStatusFilter,
+} from "../../../lib/changed-file-search";
 import { cn } from "../../../lib/cn";
 import { fileOpenMode, type EditorId } from "../../../lib/editors";
 import { statusMark } from "../../../lib/file-status";
-import type { ChangeOpenMode, IgnoreKind } from "../../../lib/git-client";
+import { searchChangeText, type ChangeOpenMode, type IgnoreKind } from "../../../lib/git-client";
 import { domId, messageOf } from "../../../lib/tree";
 import { Button } from "../../Button";
 import { ActionConfirmDialog } from "../../Dialogs/ActionConfirmDialog";
 import { StashChangesDialog } from "../../Dialogs/StashChangesDialog";
 import { ChangedFileContextMenu } from "./ChangedFileContextMenu";
+import { ChangedFilesSearch, HighlightMatch } from "./ChangedFilesSearch";
 import { StashList } from "./StashList";
 
 export type ChangeFileHandlers = {
@@ -76,7 +85,7 @@ type ChangedFilesProps = {
   stashFiles: StashFile[];
   stashFilesLoading: boolean;
   selectedStashPath: string | null;
-  onSelect: (path: string) => void;
+  onSelect: (path: string, reveal?: ChangeTextSnippet) => void;
   onShowFile: () => void;
   onSelectStash: (id: string) => void;
   onSelectStashFile: (path: string) => void;
@@ -179,13 +188,43 @@ export function ChangedFiles({
   const selectedPathsRef = useRef(selectedPaths);
   selectedPathsRef.current = selectedPaths;
   const [query, setQuery] = useState("");
+  const [searchMode, setSearchMode] = useState<ChangeSearchMode>(readStoredSearchMode);
+  const [statusFilters, setStatusFilters] = useState<ChangeStatusFilter[]>([]);
+  const [textHits, setTextHits] = useState<ChangeTextHit[] | null>(null);
+  const [textResultQuery, setTextResultQuery] = useState("");
+  const [textSearching, setTextSearching] = useState(false);
+  const [textError, setTextError] = useState<string | null>(null);
+  const [textTruncated, setTextTruncated] = useState(false);
+  const textSearchId = useRef(0);
   const searchQuery = query.trim();
+  const filesKey = files.map((file) => `${file.status}:${file.staged}:${file.path}`).join("|");
+  const statusFiles = useMemo(
+    () => files.filter((file) => fileMatchesStatus(file, statusFilters)),
+    [files, statusFilters],
+  );
+  const textReady = searchMode === "text" && textResultQuery === searchQuery && textHits !== null;
+  const hitsByPath = useMemo(() => {
+    const map = new Map<string, ChangeTextHit>();
+    if (!textReady) {
+      return map;
+    }
+    for (const hit of textHits ?? []) {
+      map.set(hit.path, hit);
+    }
+    return map;
+  }, [textHits, textReady]);
   const visibleFiles = useMemo(() => {
     if (!searchQuery) {
-      return files;
+      return statusFiles;
+    }
+    if (searchMode === "text") {
+      if (!textReady) {
+        return [];
+      }
+      return statusFiles.filter((file) => hitsByPath.has(file.path));
     }
     const fuse = new Fuse(
-      files.map((file) => ({
+      statusFiles.map((file) => ({
         file,
         name: fileName(file.path),
         path: file.path,
@@ -204,7 +243,8 @@ export function ChangedFiles({
       },
     );
     return fuse.search(searchQuery).map((result) => result.item.file);
-  }, [files, searchQuery]);
+  }, [hitsByPath, searchMode, searchQuery, statusFiles, textReady]);
+  const filtering = Boolean(searchQuery) || statusFilters.length > 0;
   const widthRef = useRef(width);
   const dragStart = useRef<{ x: number; width: number } | null>(null);
   const moved = useRef(false);
@@ -212,11 +252,72 @@ export function ChangedFiles({
 
   useEffect(() => {
     setQuery("");
+    setStatusFilters([]);
+    setTextHits(null);
+    setTextResultQuery("");
+    setTextError(null);
+    setTextTruncated(false);
     setDiscarding(null);
     setMenu(null);
     setSelectedPaths([]);
     anchorRef.current = null;
   }, [repoPath]);
+
+  useEffect(() => {
+    if (searchMode !== "text" || !searchQuery) {
+      textSearchId.current += 1;
+      setTextHits(null);
+      setTextResultQuery("");
+      setTextSearching(false);
+      setTextError(null);
+      setTextTruncated(false);
+      return;
+    }
+    const request = textSearchId.current + 1;
+    textSearchId.current = request;
+    setTextSearching(true);
+    setTextResultQuery("");
+    const timer = window.setTimeout(() => {
+      void searchChangeText(repoPath, searchQuery)
+        .then((result) => {
+          if (textSearchId.current !== request) {
+            return;
+          }
+          setTextHits(result.hits);
+          setTextResultQuery(searchQuery);
+          setTextTruncated(result.truncated);
+          setTextError(null);
+        })
+        .catch((caught) => {
+          if (textSearchId.current !== request) {
+            return;
+          }
+          setTextHits([]);
+          setTextResultQuery(searchQuery);
+          setTextTruncated(false);
+          setTextError(messageOf(caught));
+        })
+        .finally(() => {
+          if (textSearchId.current === request) {
+            setTextSearching(false);
+          }
+        });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [filesKey, repoPath, searchMode, searchQuery]);
+
+  function changeSearchMode(mode: ChangeSearchMode) {
+    setSearchMode(mode);
+    storeSearchMode(mode);
+  }
+
+  function toggleStatusFilter(filter: ChangeStatusFilter) {
+    setStatusFilters((current) =>
+      current.includes(filter) ? current.filter((item) => item !== filter) : [...current, filter],
+    );
+  }
 
   useEffect(() => {
     setSelectedPaths((current) => {
@@ -363,10 +464,17 @@ export function ChangedFiles({
     setSelectedPaths(next);
     onShowFile();
     if (next.includes(path)) {
-      onSelect(path);
+      onSelect(path, revealFor(path));
     } else if (next.length > 0) {
-      onSelect(next[next.length - 1]);
+      onSelect(next[next.length - 1], revealFor(next[next.length - 1]));
     }
+  }
+
+  function revealFor(path: string) {
+    if (searchMode !== "text") {
+      return undefined;
+    }
+    return hitsByPath.get(path)?.snippets[0];
   }
 
   function openMenu(file: FileChange, event: ReactMouseEvent<HTMLButtonElement>) {
@@ -378,7 +486,7 @@ export function ChangedFiles({
       anchorRef.current = file.path;
       setSelectedPaths(next);
     }
-    onSelect(file.path);
+    onSelect(file.path, revealFor(file.path));
     onShowFile();
     const chosen = new Set(next);
     const targets = files.filter((item) => chosen.has(item.path));
@@ -414,35 +522,15 @@ export function ChangedFiles({
       className="relative flex shrink-0 flex-col border-r border-zinc-800"
       onContextMenu={(event) => event.preventDefault()}
     >
-      <form
-        id="changed-files-search"
-        className="flex items-center gap-1.5 border-b border-zinc-800 px-2 py-1.5"
-        onSubmit={(event) => event.preventDefault()}
-      >
-        <Search id="changed-files-search-icon" className="size-3.5 shrink-0 text-zinc-500" />
-        <input
-          id="changed-files-search-input"
-          type="text"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search changes"
-          aria-label="Search changes"
-          className="h-7 min-w-0 flex-1 bg-transparent text-xs text-zinc-100 outline-none placeholder:text-zinc-600"
-        />
-        {query ? (
-          <Button
-            id="changed-files-search-clear"
-            variant="ghost"
-            size="xs"
-            className="h-6 px-1"
-            title="Clear search"
-            aria-label="Clear search"
-            onClick={() => setQuery("")}
-          >
-            <X id="changed-files-search-clear-icon" className="size-3.5" />
-          </Button>
-        ) : null}
-      </form>
+      <ChangedFilesSearch
+        query={query}
+        mode={searchMode}
+        filters={statusFilters}
+        searching={textSearching}
+        onQueryChange={setQuery}
+        onModeChange={changeSearchMode}
+        onToggleFilter={toggleStatusFilter}
+      />
       <div id="changed-files-header" className="flex items-center pr-2">
         <button
           id="changed-files-toggle"
@@ -459,7 +547,7 @@ export function ChangedFiles({
           />
           <span id="changed-files-title" className="truncate">Changes</span>
           <span id="changed-files-count" className="text-zinc-600">
-            {files.length}
+            {filtering ? `${visibleFiles.length}/${files.length}` : files.length}
           </span>
         </button>
         <Button
@@ -481,9 +569,17 @@ export function ChangedFiles({
         <p id="changed-files-empty" className="pb-3 text-sm text-zinc-500 text-center">
           Working tree clean
         </p>
+      ) : changesOpen && textError ? (
+        <p id="changed-files-search-error" className="px-3 pb-3 text-center text-sm text-red-400">
+          {textError}
+        </p>
+      ) : changesOpen && searchMode === "text" && searchQuery && textSearching && visibleFiles.length === 0 ? (
+        <p id="changed-files-search-loading" className="pb-3 text-center text-sm text-zinc-500">
+          Searching change text…
+        </p>
       ) : changesOpen && visibleFiles.length === 0 ? (
-        <p id="changed-files-search-empty" className="pb-3 text-sm text-zinc-500 text-center">
-          No files match “{searchQuery}”.
+        <p id="changed-files-search-empty" className="px-3 pb-3 text-center text-sm text-zinc-500">
+          {searchEmptyCopy(searchQuery, searchMode, statusFilters)}
         </p>
       ) : changesOpen ? (
         <ul id="changed-files" className="min-h-0 flex-1 overflow-auto select-none">
@@ -492,6 +588,7 @@ export function ChangedFiles({
             const current = file.path === selectedPath;
             const key = `${file.status}-${file.path}`;
             const mark = statusMark(file.status);
+            const hit = searchMode === "text" ? hitsByPath.get(file.path) : undefined;
             return (
               <li id={domId("changed-file-item", key)} key={`${file.status}-${file.staged}-${file.path}`}>
                 <button
@@ -529,21 +626,81 @@ export function ChangedFiles({
                     title={file.path}
                   >
                     {fileDir(file.path) ? (
-                      <span id={domId("changed-file-dir", key)} className="truncate text-zinc-500">
-                        {fileDir(file.path)}
-                      </span>
+                      <HighlightMatch
+                        id={domId("changed-file-dir", key)}
+                        text={fileDir(file.path)}
+                        query={searchMode === "name" ? searchQuery : ""}
+                        className="truncate text-zinc-500"
+                      />
                     ) : null}
-                    <span
+                    <HighlightMatch
                       id={domId("changed-file-name", key)}
+                      text={fileName(file.path)}
+                      query={searchMode === "name" ? searchQuery : ""}
                       className={cn("shrink-0", selected ? "text-zinc-50" : "text-zinc-200")}
-                    >
-                      {fileName(file.path)}
-                    </span>
+                    />
                   </span>
+                  {hit ? (
+                    <span
+                      id={domId("changed-file-matches", key)}
+                      className="shrink-0 text-[10px] text-sky-400"
+                      title={`${hit.matchCount} ${hit.matchCount === 1 ? "match" : "matches"}`}
+                    >
+                      {hit.matchCount}
+                    </span>
+                  ) : null}
                 </button>
+                {hit ? (
+                  <ul id={domId("changed-file-snippets", key)} className="pb-1">
+                    {hit.snippets.map((snippet, index) => (
+                      <li
+                        id={domId("changed-file-snippet", `${key}-${index}`)}
+                        key={`${snippet.kind}-${snippet.line}-${index}`}
+                      >
+                        <button
+                          id={domId("changed-file-snippet-button", `${key}-${index}`)}
+                          type="button"
+                          data-changed-file=""
+                          onClick={() => {
+                            onShowFile();
+                            onSelect(file.path, snippet);
+                          }}
+                          className="flex w-full items-start gap-1.5 px-3 py-0.5 pl-9 text-left hover:bg-zinc-800/60"
+                        >
+                          <span
+                            id={domId("changed-file-snippet-kind", `${key}-${index}`)}
+                            className={cn(
+                              "w-3 shrink-0 text-center font-mono text-[10px]",
+                              snippet.kind === "removed" ? "text-rose-400" : "text-emerald-400",
+                            )}
+                          >
+                            {snippet.kind === "removed" ? "−" : "+"}
+                          </span>
+                          <span
+                            id={domId("changed-file-snippet-line", `${key}-${index}`)}
+                            className="w-6 shrink-0 text-right font-mono text-[10px] text-zinc-600"
+                          >
+                            {snippet.line}
+                          </span>
+                          <HighlightMatch
+                            id={domId("changed-file-snippet-text", `${key}-${index}`)}
+                            text={snippet.text.trim() || snippet.text}
+                            query={searchQuery}
+                            className="min-w-0 flex-1 truncate font-mono text-[10px] text-zinc-400"
+                          />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </li>
             );
           })}
+          {textTruncated ? (
+            <li id="changed-files-search-truncated" className="px-3 py-2 text-center text-[11px] text-zinc-500">
+              Showing the first matching files.
+            </li>
+          ) : null}
         </ul>
       ) : null}
       {stashes.length > 0 ? (
@@ -557,7 +714,7 @@ export function ChangedFiles({
           onSelect={onSelectStash}
           onSelectFile={onSelectStashFile}
           open={stashesOpen}
-          fill={!changesOpen || visibleFiles.length === 0}
+          fill={!changesOpen || (visibleFiles.length === 0 && !textSearching)}
           onToggle={() => setStashesOpen((open) => !open)}
           onRestore={onRestoreStash}
           onApply={onApplyStash}

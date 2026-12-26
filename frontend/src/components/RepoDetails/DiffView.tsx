@@ -4,6 +4,7 @@ import { readDiffLayout, storeDiffLayout, type DiffLayout } from "../../lib/diff
 import { splitRows, type SplitRow, type SplitSide } from "../../lib/split-diff";
 
 type DiffViewProps = {
+  idPrefix?: string;
   patch: string;
   truncated: boolean;
   filePath: string | null;
@@ -50,35 +51,35 @@ function sideClass(row: SplitRow, side: "left" | "right") {
   return "text-zinc-300";
 }
 
-function SplitCells({ row, index, value, side }: { row: SplitRow; index: number; value: SplitSide | null; side: "left" | "right" }) {
+function SplitCells({ idPrefix, row, index, value, side }: { idPrefix: string; row: SplitRow; index: number; value: SplitSide | null; side: "left" | "right" }) {
   const tone = sideClass(row, side);
   return (
     <>
       <span
-        id={`diff-split-${side}-number-${index}`}
+        id={`${idPrefix}diff-split-${side}-number-${index}`}
         className={cn("pr-2 text-right text-zinc-600 select-none", tone, side === "right" && "border-l border-zinc-800")}
       >
         {value?.line ?? ""}
       </span>
-      <span id={`diff-split-${side}-text-${index}`} className={cn("min-w-0 pr-3 break-all whitespace-pre-wrap", tone)}>
+      <span id={`${idPrefix}diff-split-${side}-text-${index}`} className={cn("min-w-0 pr-3 break-all whitespace-pre-wrap", tone)}>
         {value && value.text.length > 0 ? value.text : " "}
       </span>
     </>
   );
 }
 
-function SplitView({ rows, filePath }: { rows: SplitRow[]; filePath: string | null }) {
+function SplitView({ idPrefix, rows, filePath }: { idPrefix: string; rows: SplitRow[]; filePath: string | null }) {
   return (
     <div
-      id="diff-view-split"
+      id={`${idPrefix}diff-view-split`}
       key={filePath ?? "diff"}
       className="min-h-0 flex-1 overflow-auto px-3 pb-3 font-mono text-xs leading-5"
     >
-      <div id="diff-split-grid" className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)]">
+      <div id={`${idPrefix}diff-split-grid`} className="grid grid-cols-[3rem_minmax(0,1fr)_3rem_minmax(0,1fr)]">
         {rows.map((row, index) =>
           row.kind === "meta" || row.kind === "hunk" ? (
             <div
-              id={`diff-split-${row.kind}-${index}`}
+              id={`${idPrefix}diff-split-${row.kind}-${index}`}
               key={`diff-split-${index}`}
               className={cn(
                 "col-span-4 truncate",
@@ -90,9 +91,9 @@ function SplitView({ rows, filePath }: { rows: SplitRow[]; filePath: string | nu
               {row.text.length > 0 ? row.text : " "}
             </div>
           ) : (
-            <div id={`diff-split-row-${index}`} key={`diff-split-${index}`} className="contents">
-              <SplitCells row={row} index={index} value={row.left} side="left" />
-              <SplitCells row={row} index={index} value={row.right} side="right" />
+            <div id={`${idPrefix}diff-split-row-${index}`} key={`diff-split-${index}`} className="contents">
+              <SplitCells idPrefix={idPrefix} row={row} index={index} value={row.left} side="left" />
+              <SplitCells idPrefix={idPrefix} row={row} index={index} value={row.right} side="right" />
             </div>
           ),
         )}
@@ -101,33 +102,33 @@ function SplitView({ rows, filePath }: { rows: SplitRow[]; filePath: string | nu
   );
 }
 
-export function DiffView({ patch, truncated, filePath, placeholder }: DiffViewProps) {
+export function DiffView({ idPrefix = "", patch, truncated, filePath, placeholder }: DiffViewProps) {
   const [layout, setLayout] = useState<DiffLayout>(readDiffLayout);
   const lines = patch.length > 0 ? patch.split("\n") : [];
   const rows = useMemo(() => (layout === "split" && patch.length > 0 ? splitRows(patch) : []), [layout, patch]);
 
   return (
-    <section id="diff-panel" className="flex min-w-0 flex-1 flex-col">
-      <div id="diff-header" className="flex items-center gap-3 px-3 py-2">
-        <h3 id="diff-title" className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+    <section id={`${idPrefix}diff-panel`} className="flex min-w-0 flex-1 flex-col">
+      <div id={`${idPrefix}diff-header`} className="flex items-center gap-3 px-3 py-2">
+        <h3 id={`${idPrefix}diff-title`} className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
           Diff
         </h3>
         {filePath ? (
-          <p id="diff-file" className="min-w-0 flex-1 truncate text-xs text-zinc-400" title={filePath}>
+          <p id={`${idPrefix}diff-file`} className="min-w-0 flex-1 truncate text-xs text-zinc-400" title={filePath}>
             {filePath}
           </p>
         ) : (
-          <span id="diff-file-spacer" className="flex-1" />
+          <span id={`${idPrefix}diff-file-spacer`} className="flex-1" />
         )}
         <div
-          id="diff-layout-toggle"
+          id={`${idPrefix}diff-layout-toggle`}
           role="group"
           aria-label="Diff layout"
           className="inline-flex shrink-0 overflow-hidden rounded border border-zinc-700"
         >
           {LAYOUTS.map((option) => (
             <button
-              id={`diff-layout-${option.id}`}
+              id={`${idPrefix}diff-layout-${option.id}`}
               key={option.id}
               type="button"
               aria-pressed={layout === option.id}
@@ -143,25 +144,25 @@ export function DiffView({ patch, truncated, filePath, placeholder }: DiffViewPr
           ))}
         </div>
         {truncated ? (
-          <span id="diff-truncated" className="text-xs text-amber-400">
+          <span id={`${idPrefix}diff-truncated`} className="text-xs text-amber-400">
             Truncated
           </span>
         ) : null}
       </div>
       {lines.length === 0 ? (
-        <p id="diff-empty" className="px-3 text-sm text-zinc-500">
+        <p id={`${idPrefix}diff-empty`} className="px-3 text-sm text-zinc-500">
           {placeholder ?? (filePath ? "No diff for this file." : "No diff to show.")}
         </p>
       ) : layout === "split" ? (
-        <SplitView rows={rows} filePath={filePath} />
+        <SplitView idPrefix={idPrefix} rows={rows} filePath={filePath} />
       ) : (
         <pre
-          id="diff-view"
+          id={`${idPrefix}diff-view`}
           key={filePath ?? "diff"}
           className="min-h-0 flex-1 overflow-auto px-3 pb-3 font-mono text-xs leading-5"
         >
           {lines.map((line, index) => (
-            <div id={`diff-line-${index}`} key={`diff-line-${index}`} className={cn("whitespace-pre", lineClass(line))}>
+            <div id={`${idPrefix}diff-line-${index}`} key={`diff-line-${index}`} className={cn("whitespace-pre", lineClass(line))}>
               {line.length > 0 ? line : " "}
             </div>
           ))}

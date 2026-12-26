@@ -1,12 +1,12 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::command::git;
 use super::diff::ensure_repo;
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum BranchKind {
     #[serde(rename = "local")]
     Local,
@@ -26,6 +26,13 @@ pub struct RepoBranch {
 
 /// Local branches, plus remote-tracking branches that have no local branch of the same name.
 pub fn list_branches(repo: &Path) -> Result<Vec<RepoBranch>, String> {
+    let mut branches = comparison_branches(repo)?;
+    hide_remotes_with_local_branch(&mut branches);
+    Ok(branches)
+}
+
+/// Keep both tips available when a local branch differs from its remote.
+pub fn comparison_branches(repo: &Path) -> Result<Vec<RepoBranch>, String> {
     ensure_repo(repo)?;
     let output = git(
         repo,
@@ -46,7 +53,6 @@ pub fn list_branches(repo: &Path) -> Result<Vec<RepoBranch>, String> {
             branches.push(branch);
         }
     }
-    hide_remotes_with_local_branch(&mut branches);
     mark_current(repo, &mut branches)?;
     sort_branches(&mut branches);
     Ok(branches)

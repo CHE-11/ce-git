@@ -1,6 +1,8 @@
-import { Trash2 } from "lucide-react";
+import { Cloud, GitBranch, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { BranchDeletion, RepoBranch } from "../../../../types/git";
+import type { BranchDeletion, BranchPreview, RepoBranch, RepoStatus } from "../../../../types/git";
+import { BranchPreviewPanel } from "../BranchPreviewPanel";
+import { branchKey } from "../../lib/branch-preview";
 import { listBranches } from "../../lib/git-client";
 import { messageOf } from "../../lib/tree";
 import { cn } from "../../lib/cn";
@@ -20,8 +22,9 @@ type Deleting = {
 
 type BranchDialogProps = {
   repoPath: string;
-  dirty: boolean;
-  detached: boolean;
+  status?: RepoStatus;
+  open: boolean;
+  onCreatePr: (preview: BranchPreview) => void;
   busy: boolean;
   onClose: () => void;
   onCheckout: (name: string) => Promise<void>;
@@ -48,7 +51,10 @@ function pendingLabel(pending: Pending) {
   return `Switching to ${pending.name}…`;
 }
 
-export function BranchDialog({ repoPath, dirty, detached, busy, onClose, onCheckout, onCreate, onDelete }: BranchDialogProps) {
+export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose, onCheckout, onCreate, onDelete }: BranchDialogProps) {
+  const { dirty, detached } = status ?? {};
+  const [selectedKey, setSelectedKey] = useState("");
+  const [baseKey, setBaseKey] = useState("");
   const [branches, setBranches] = useState<RepoBranch[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -67,13 +73,15 @@ export function BranchDialog({ repoPath, dirty, detached, busy, onClose, onCheck
   useEffect(() => {
     const node = preferName.current ? nameRef.current : filterRef.current;
     node?.focus();
-  }, []);
+  }, [open]);
 
   const loadBranches = useCallback(async () => {
     const token = ++loadToken.current;
+    setLoading(true);
+    setDeleting(null);
     setLoadError(null);
     try {
-      const next = await listBranches(repoPath);
+      const next = await listBranches(repoPath, true);
       if (token === loadToken.current) {
         setBranches(next);
       }
@@ -90,7 +98,6 @@ export function BranchDialog({ repoPath, dirty, detached, busy, onClose, onCheck
   }, [repoPath]);
 
   useEffect(() => {
-    setLoading(true);
     void loadBranches();
     return () => {
       loadToken.current += 1;
@@ -107,6 +114,9 @@ export function BranchDialog({ repoPath, dirty, detached, busy, onClose, onCheck
       return branch.name.toLowerCase().includes(needle) || upstream.toLowerCase().includes(needle);
     });
   }, [branches, query]);
+
+  const locals = useMemo(() => new Set(branches.filter((branch) => branch.kind === "local").map((branch) => branch.name)), [branches]);
+  const selected = visible.find((branch) => branchKey(branch) === selectedKey) ?? visible[0];
 
   const requestClose = () => {
     if (pending) {
@@ -178,202 +188,233 @@ export function BranchDialog({ repoPath, dirty, detached, busy, onClose, onCheck
   };
 
   return (
-    <Dialog id="branch-dialog" title="Branches" open onClose={requestClose} panelClassName="max-w-md">
-      <p id="branch-dialog-copy" className="text-sm text-zinc-300">
-        Switch to another branch, create a new one from where you are, or delete branches you no longer need. Uncommitted changes come along when the other branch can take them.
-      </p>
-      {detached ? (
-        <p id="branch-dialog-detached" className="mt-2 text-sm text-amber-300">
-          HEAD is detached. A new branch keeps this commit and your changes.
+    <Dialog
+      id="branch-dialog"
+      title="Branches"
+      open={open}
+      onClose={requestClose}
+      panelClassName="h-[86vh] max-h-[92vh] max-w-7xl"
+      bodyClassName="grid grid-cols-1 p-0 md:grid-cols-[19rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]"
+      headerActions={
+        <>
+          <Button id="branch-reload" variant="ghost" size="sm" disabled={locked || loading} title="Reload local and remote-tracking branches" onClick={() => void loadBranches()}>
+            <RefreshCw id="branch-reload-icon" className="size-3.5" /> Reload
+          </Button>
+          <Button id="branch-close" variant="ghost" size="sm" aria-label="Close branches" disabled={!!pending} onClick={requestClose}>
+            <X id="branch-close-icon" className="size-4" />
+          </Button>
+        </>
+      }
+    >
+      <section id="branch-sidebar" className="flex min-w-0 flex-col overflow-auto border-b border-zinc-800 p-3 md:border-r md:border-b-0">
+        <p id="branch-dialog-copy" className="text-xs leading-5 text-zinc-400">
+          Select a branch to preview commits. Remote branches reflect the last fetch.
         </p>
-      ) : null}
-      <label
-        id="branch-filter-label"
-        htmlFor="branch-filter"
-        className="mt-4 mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase"
-      >
-        Branches
-      </label>
-      <input
-        id="branch-filter"
-        ref={filterRef}
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        disabled={locked}
-        autoComplete="off"
-        spellCheck={false}
-        placeholder="Filter branches"
-        className={cn(fieldClass, "w-full")}
-      />
-      {loading ? (
-        <p id="branch-list-loading" className="mt-3 text-sm text-zinc-500">
-          Loading branches…
-        </p>
-      ) : (
-        <div id="branch-list" className="mt-2 max-h-64 overflow-auto rounded-md border border-zinc-800">
-          {visible.length === 0 ? (
-            <p id="branch-list-empty" className="px-2 py-3 text-sm text-zinc-500">
-              {query.trim() ? "No branches match." : "No branches yet."}
-            </p>
-          ) : (
-            <ul id="branch-list-items" className="p-1">
-              {visible.map((branch, index) => {
-                const id = branchDomId(branch, index);
-                const marked = deleting !== null && sameBranch(deleting.branch, branch);
-                const meta = (
-                  <>
-                    <span id={`${id}-name`} className="min-w-0 flex-1 truncate">
-                      {branch.name}
-                    </span>
-                    {branch.kind === "remote" ? (
-                      <span id={`${id}-kind`} className="shrink-0 text-[10px] font-medium tracking-wide text-zinc-500 uppercase">
-                        Remote
-                      </span>
-                    ) : null}
-                    {branch.upstream ? (
-                      <span id={`${id}-upstream`} className="max-w-40 shrink-0 truncate text-xs text-zinc-500" title={branch.upstream}>
-                        {branch.upstream}
-                      </span>
-                    ) : null}
-                    {branch.current ? (
-                      <span id={`${id}-current`} className="shrink-0 text-xs text-sky-300">
-                        Current
-                      </span>
-                    ) : null}
-                  </>
-                );
-                return (
-                  <li
-                    id={`${id}-item`}
-                    key={`${branch.kind}:${branch.name}`}
-                    className={cn("group flex list-none items-center gap-1 rounded", marked && "bg-red-950/40")}
-                  >
-                    {branch.current ? (
-                      <div id={id} aria-current="true" title="Current branch" className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-sm text-sky-100">
-                        {meta}
-                      </div>
-                    ) : (
-                      <>
-                        <button
-                          id={id}
-                          type="button"
+        {dirty && <p id="branch-dirty-note" className="mt-1 text-xs text-amber-300">Uncommitted changes stay out of previews and PRs.</p>}
+        {detached ? (
+          <p id="branch-dialog-detached" className="mt-2 text-sm text-amber-300">
+            HEAD is detached. A new branch keeps this commit and your changes.
+          </p>
+        ) : null}
+        <label
+          id="branch-filter-label"
+          htmlFor="branch-filter"
+          className="mt-3 mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase"
+        >
+          Branches
+        </label>
+        <input
+          id="branch-filter"
+          ref={filterRef}
+          value={query}
+          onChange={(event) => { setQuery(event.target.value); setDeleting(null); }}
+          disabled={locked}
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="Filter branches"
+          className={cn(fieldClass, "w-full flex-none")}
+        />
+        {loading ? (
+          <p id="branch-list-loading" className="mt-3 text-sm text-zinc-500">
+            Loading branches…
+          </p>
+        ) : (
+          <div id="branch-list" className="mt-2 max-h-52 min-h-28 flex-1 overflow-auto rounded-md border border-zinc-800 md:max-h-none">
+            {visible.length === 0 ? (
+              <p id="branch-list-empty" className="px-2 py-3 text-sm text-zinc-500">
+                {query.trim() ? "No branches match." : "No branches yet."}
+              </p>
+            ) : (
+              <ul id="branch-list-items" className="p-1">
+                {visible.map((branch, index) => {
+                  const id = branchDomId(branch, index);
+                  const marked = deleting !== null && sameBranch(deleting.branch, branch);
+                  const active = branch === selected;
+                  // Checkout and delete take a short name. Never route a remote action to a local namesake.
+                  const collision = branch.kind === "remote" && locals.has(branch.name);
+                  const canSwitch = !branch.current && !collision &&
+                    (branch.kind === "local" || !locals.has(branch.name.slice(branch.name.indexOf("/") + 1)));
+                  return (
+                    <li
+                      id={`${id}-item`}
+                      key={branchKey(branch)}
+                      className={cn("group flex items-center gap-1 rounded-md px-1 hover:bg-zinc-800", active && "bg-sky-950/70 hover:bg-sky-950", marked && "bg-red-950/40")}
+                    >
+                      <button
+                        id={id}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={locked}
+                        title={`Preview ${branch.name}${branch.upstream ? " · tracks " + branch.upstream : ""}`}
+                        onClick={() => { setSelectedKey(branchKey(branch)); setDeleting(null); setActionError(null); }}
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-2 text-left text-sm disabled:opacity-50"
+                      >
+                        {branch.kind === "remote" ? <Cloud id={`${id}-kind`} aria-label="Remote" className="size-3.5 shrink-0 text-zinc-400" /> : (
+                          <GitBranch id={`${id}-kind`} aria-label="Local" className={cn("size-3.5 shrink-0", branch.current ? "text-emerald-400" : "text-zinc-400")} />
+                        )}
+                        <span id={`${id}-name`} className={cn("min-w-0 truncate", active ? "text-sky-200" : "text-zinc-200")}>{branch.name}</span>
+                        {branch.current && <span id={`${id}-current`} className="ml-auto text-xs text-emerald-400">Current</span>}
+                      </button>
+                      {canSwitch && (
+                        <Button
+                          id={`${id}-switch`}
+                          size="xs"
+                          aria-label={`Switch to ${branch.name}`}
+                          title={`Switch to ${branch.name}. Uncommitted changes come along when they fit.`}
                           disabled={locked}
-                          title={
-                            branch.kind === "remote"
-                              ? "Check out this remote branch. Uncommitted changes come along when they fit."
-                              : "Switch to this branch. Uncommitted changes come along when they fit."
-                          }
                           onClick={() => void checkout(branch)}
-                          className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1.5 text-left text-sm text-zinc-100 hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {meta}
-                        </button>
-                        <button
+                          Switch
+                        </Button>
+                      )}
+                      {!branch.current && !collision && (
+                        <Button
                           id={`${id}-delete`}
-                          type="button"
+                          size="xs"
+                          variant="ghost"
+                          className={cn("shrink-0 text-zinc-500 hover:text-red-400", marked && "text-red-400")}
                           disabled={locked}
                           title={branch.kind === "remote" ? `Delete ${branch.name} from the remote` : `Delete ${branch.name}`}
                           aria-label={branch.kind === "remote" ? `Delete ${branch.name} from the remote` : `Delete ${branch.name}`}
                           onClick={() => askDelete(branch)}
-                          className={cn(
-                            "shrink-0 rounded p-1.5 text-zinc-500 opacity-0 hover:bg-zinc-800 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-zinc-500",
-                            marked && "text-red-400 opacity-100",
-                          )}
                         >
                           <Trash2 id={`${id}-delete-icon`} className="size-3.5" />
-                        </button>
-                      </>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-      )}
-      {deleting ? (
-        <div id="branch-delete-panel" className="mt-3 rounded-md border border-red-900/60 bg-red-950/20 p-3">
-          <p id="branch-delete-copy" className="text-sm text-zinc-200">
-            {deleting.branch.kind === "remote"
-              ? `Delete ${deleting.branch.name} from the remote? This affects everyone using it.`
-              : deleting.step === "force"
-                ? `${deleting.branch.name} has commits that aren't merged. Force delete loses them unless they are pushed elsewhere.`
-                : `Delete branch ${deleting.branch.name}?`}
-          </p>
-          {deleting.branch.kind === "local" && deleting.branch.upstream ? (
-            <label id="branch-delete-remote-label" htmlFor="branch-delete-remote" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
-              <input
-                id="branch-delete-remote"
-                type="checkbox"
-                checked={deleting.remote}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+        {deleting ? (
+          <div id="branch-delete-panel" className="mt-3 rounded-md border border-red-900/60 bg-red-950/20 p-3">
+            <p id="branch-delete-copy" className="text-sm text-zinc-200">
+              {deleting.branch.kind === "remote"
+                ? `Delete ${deleting.branch.name} from the remote? This affects everyone using it.`
+                : deleting.step === "force"
+                  ? `${deleting.branch.name} has commits that aren't merged. Force delete loses them unless they are pushed elsewhere.`
+                  : `Delete branch ${deleting.branch.name}?`}
+            </p>
+            {deleting.branch.kind === "local" && deleting.branch.upstream ? (
+              <label id="branch-delete-remote-label" htmlFor="branch-delete-remote" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
+                <input
+                  id="branch-delete-remote"
+                  type="checkbox"
+                  checked={deleting.remote}
+                  disabled={locked}
+                  onChange={(event) => setDeleting({ ...deleting, remote: event.target.checked })}
+                  className="accent-red-500"
+                />
+                <span id="branch-delete-remote-text">
+                  Also delete {deleting.branch.name} on the remote ({deleting.branch.upstream})
+                </span>
+              </label>
+            ) : null}
+            <div id="branch-delete-actions" className="mt-3 flex justify-end gap-2">
+              <Button id="branch-delete-cancel" variant="ghost" size="sm" disabled={pending !== null} onClick={() => setDeleting(null)}>
+                <span id="branch-delete-cancel-label">Cancel</span>
+              </Button>
+              <Button
+                id="branch-delete-confirm"
+                variant="destructive"
+                size="sm"
                 disabled={locked}
-                onChange={(event) => setDeleting({ ...deleting, remote: event.target.checked })}
-                className="accent-red-500"
-              />
-              <span id="branch-delete-remote-text">
-                Also delete {deleting.branch.name} on the remote ({deleting.branch.upstream})
-              </span>
-            </label>
-          ) : null}
-          <div id="branch-delete-actions" className="mt-3 flex justify-end gap-2">
-            <Button id="branch-delete-cancel" variant="ghost" size="sm" disabled={pending !== null} onClick={() => setDeleting(null)}>
-              <span id="branch-delete-cancel-label">Cancel</span>
-            </Button>
-            <Button
-              id="branch-delete-confirm"
-              variant="destructive"
-              size="sm"
+                onClick={() => void runDelete(deleting.step === "force")}
+              >
+                <span id="branch-delete-confirm-label">
+                  {deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
+                </span>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        {pending ? (
+          <p id="branch-dialog-pending" className="mt-3 text-xs text-zinc-400">
+            {pendingLabel(pending)}
+          </p>
+        ) : null}
+        {shownError ? (
+          <p id="branch-dialog-error" className="mt-3 text-sm text-red-400">
+            {shownError}
+          </p>
+        ) : null}
+        <form id="branch-create-form" className="mt-4 border-t border-zinc-800 pt-3" onSubmit={(event) => void create(event)}>
+          <label
+            id="branch-create-label"
+            htmlFor="branch-create-name"
+            className="mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase"
+          >
+            New branch
+          </label>
+          <p id="branch-create-hint" className="mb-2 text-xs text-zinc-500">
+            {dirty ? "Starts at HEAD and keeps uncommitted changes." : "Starts at HEAD, even when previewing another branch."}
+          </p>
+          <div id="branch-create-row" className="flex gap-2">
+            <input
+              id="branch-create-name"
+              ref={nameRef}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setActionError(null);
+              }}
               disabled={locked}
-              onClick={() => void runDelete(deleting.step === "force")}
-            >
-              <span id="branch-delete-confirm-label">
-                {deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
-              </span>
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="Branch name"
+              className={fieldClass}
+            />
+            <Button id="branch-create-submit" variant="primary" type="submit" disabled={locked || name.trim().length === 0}>
+              <span id="branch-create-submit-label">{pending?.kind === "create" ? "Creating…" : "Create"}</span>
             </Button>
           </div>
-        </div>
-      ) : null}
-      {pending ? (
-        <p id="branch-dialog-pending" className="mt-3 text-xs text-zinc-400">
-          {pendingLabel(pending)}
+        </form>
+      </section>
+      {selected && !loading ? (
+        <BranchPreviewPanel
+          key={branchKey(selected)}
+          repoPath={repoPath}
+          head={selected}
+          branches={branches}
+          baseKey={baseKey}
+          onBaseChange={setBaseKey}
+          onSwap={(base) => {
+            setQuery("");
+            setBaseKey(branchKey(selected));
+            setSelectedKey(branchKey(base));
+          }}
+          defaultBranch={status?.defaultBranch}
+          github={status?.github === true && !status.gist && !status.error}
+          locked={locked || !!deleting}
+          onCreatePr={onCreatePr}
+        />
+      ) : (
+        <p id="branch-preview-empty" className="m-auto p-5 text-sm text-zinc-400">
+          {loading ? "Loading branches…" : loadError ? "Reload branches to try again." : "Select a branch to compare."}
         </p>
-      ) : null}
-      {shownError ? (
-        <p id="branch-dialog-error" className="mt-3 text-sm text-red-400">
-          {shownError}
-        </p>
-      ) : null}
-      <form id="branch-create-form" className="mt-4 border-t border-zinc-800 pt-3" onSubmit={(event) => void create(event)}>
-        <label
-          id="branch-create-label"
-          htmlFor="branch-create-name"
-          className="mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase"
-        >
-          New branch
-        </label>
-        <p id="branch-create-hint" className="mb-2 text-xs text-zinc-500">
-          {dirty ? "Starts at this commit and keeps the uncommitted changes." : "Starts at this commit."}
-        </p>
-        <div id="branch-create-row" className="flex gap-2">
-          <input
-            id="branch-create-name"
-            ref={nameRef}
-            value={name}
-            onChange={(event) => {
-              setName(event.target.value);
-              setActionError(null);
-            }}
-            disabled={locked}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder="Branch name"
-            className={fieldClass}
-          />
-          <Button id="branch-create-submit" variant="primary" type="submit" disabled={locked || name.trim().length === 0}>
-            <span id="branch-create-submit-label">{pending?.kind === "create" ? "Creating…" : "Create"}</span>
-          </Button>
-        </div>
-      </form>
+      )}
     </Dialog>
   );
 }

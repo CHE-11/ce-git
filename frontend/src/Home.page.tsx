@@ -2,6 +2,7 @@ import { SyncActions } from "./components/SyncActions";
 import { WindowBar } from "./components/WindowBar";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { BranchPreview } from "../../types/git";
 import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
 import { ActionsDialog } from "./components/Dialogs/ActionsDialog";
 import { AdvancedSearchDialog } from "./components/Dialogs/AdvancedSearchDialog";
@@ -52,7 +53,8 @@ export function HomePage() {
   const [terminalReady, setTerminalReady] = useState(false);
   const [prsOpen, setPrsOpen] = useState(false);
   const [prFocus, setPrFocus] = useState<{ number: number | null; nonce: number }>({ number: null, nonce: 0 });
-  const [createPrRepo, setCreatePrRepo] = useState<string | null>(null);
+  const [createPr, setCreatePr] = useState<{ repo: string; preview?: BranchPreview } | null>(null);
+  const createPrRepo = createPr?.repo ?? null;
   const [explorerPath, setExplorerPath] = useState<string | null>(null);
   const [branchRepo, setBranchRepo] = useState<string | null>(null);
   const [pullPhase, setPullPhase] = useState<"confirm" | "running" | "done">("confirm");
@@ -93,7 +95,7 @@ export function HomePage() {
       pullRequests: prsOpen,
       createPullRequest: createPrRepo,
       explorer: explorerPath,
-      branch: branchRepo,
+      branch: createPr ? null : branchRepo,
       aiReview: workspace.aiOpen,
       pullConfirm: workspace.pullDialogOpen && workspace.pullPaths !== null,
       pushConfirm: workspace.pushDialogOpen && workspace.pushPaths !== null,
@@ -163,7 +165,7 @@ export function HomePage() {
   };
   const openCreatePullRequest = () => {
     if (!busy && workspace.activePath && activePrs.canCreate) {
-      setCreatePrRepo(workspace.activePath);
+      setCreatePr({ repo: workspace.activePath });
     }
   };
   const createPrStatus = createPrRepo ? workspace.statuses[createPrRepo] : undefined;
@@ -825,8 +827,9 @@ export function HomePage() {
         <BranchDialog
           key={branchRepo}
           repoPath={branchRepo}
-          dirty={workspace.statuses[branchRepo]?.dirty ?? false}
-          detached={workspace.statuses[branchRepo]?.detached ?? false}
+          status={workspace.statuses[branchRepo]}
+          open={!createPr}
+          onCreatePr={(preview) => setCreatePr({ repo: branchRepo, preview })}
           busy={busy}
           onClose={() => setBranchRepo(null)}
           onCheckout={(name) => workspace.checkoutBranch(branchRepo, name)}
@@ -840,17 +843,18 @@ export function HomePage() {
           key={createPrRepo}
           repoPath={createPrRepo}
           status={createPrStatus}
-          headCommit={workspace.activePath && pathEquals(workspace.activePath, createPrRepo) ? workspace.headCommit : null}
+          initialPreview={createPr?.preview}
           prompt={withDefaultPrompts(workspace.commitPrompts)[workspace.selectedPrompt - 1]?.trim() ?? ""}
           openaiReady={workspace.openaiReady}
-          onClose={() => setCreatePrRepo(null)}
+          onClose={() => setCreatePr(null)}
           onCreate={async (request) => {
             const repo = createPrRepo;
             const result = await workspace.createPullRequest(repo, request);
             if (!result.ok) {
               return result.error;
             }
-            setCreatePrRepo(null);
+            setCreatePr(null);
+            setBranchRepo(null);
             if (workspace.activePath && pathEquals(workspace.activePath, repo)) {
               openPullRequests(result.created.number);
             }

@@ -200,8 +200,38 @@ async fn commit_diff(path: String, hash: String) -> Result<git::CommitDiff, Stri
 }
 
 #[tauri::command]
-async fn list_branches(repo: String) -> Result<Vec<git::RepoBranch>, String> {
-    spawn_git(move || git::list_branches(Path::new(&repo))).await?
+async fn list_branches(
+    repo: String,
+    include_tracked: Option<bool>,
+) -> Result<Vec<git::RepoBranch>, String> {
+    spawn_git(move || {
+        if include_tracked.unwrap_or(false) {
+            git::comparison_branches(Path::new(&repo))
+        } else {
+            git::list_branches(Path::new(&repo))
+        }
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn branch_preview(
+    repo: String,
+    head: git::BranchRef,
+    base: git::BranchRef,
+) -> Result<git::BranchPreview, String> {
+    spawn_git(move || git::branch_preview(Path::new(&repo), head, base)).await?
+}
+
+#[tauri::command]
+async fn branch_file_diff(
+    repo: String,
+    merge_base: String,
+    head_sha: String,
+    file: git::FileChange,
+) -> Result<git::FilePatch, String> {
+    spawn_git(move || git::branch_file_diff(Path::new(&repo), &merge_base, &head_sha, &file))
+        .await?
 }
 
 #[tauri::command]
@@ -473,10 +503,10 @@ async fn checkout_pull_request(path: String, number: u64) -> Result<String, Stri
 async fn generate_pull_request_description(
     app: tauri::AppHandle,
     path: String,
-    base: String,
+    comparison: git::BranchComparison,
     prompt: String,
 ) -> Result<ai::GeneratedCommit, String> {
-    ai::generate_pull_request_description(app, path, base, prompt).await
+    ai::generate_pull_request_description(app, path, comparison, prompt).await
 }
 
 #[tauri::command]
@@ -1115,6 +1145,8 @@ pub fn run() {
             repo_graph,
             commit_diff,
             list_branches,
+            branch_preview,
+            branch_file_diff,
             checkout_branch,
             create_branch,
             delete_branch,

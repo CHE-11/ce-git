@@ -56,6 +56,33 @@ export interface RepoBranch {
   upstream: string | null;
 }
 
+export type BranchRef = Pick<RepoBranch, "kind" | "name">;
+
+export interface BranchComparison {
+  head: BranchRef;
+  base: BranchRef;
+  headSha: string;
+  baseSha: string;
+}
+
+export interface PullRequestTarget {
+  /** Branch names on origin, including any configured upstream rename. */
+  head: string;
+  base: string;
+  remoteSha: string | null;
+}
+
+export interface BranchPreview {
+  comparison: BranchComparison;
+  mergeBase: string;
+  ahead: number;
+  behind: number;
+  commits: { sha: string; subject: string; body: string; author: string; committedAt: number }[];
+  files: (FileChange & { additions: number | null; deletions: number | null })[];
+  target: PullRequestTarget | null;
+  blockedReason: string | null;
+}
+
 export interface BranchDeletion {
   /** The local branch has unmerged commits, so nothing was deleted. Retry with `force`. */
   unmerged: boolean;
@@ -414,7 +441,8 @@ export interface PullRequestCounts {
 }
 
 export interface CreatePullRequestRequest {
-  base: string;
+  comparison: BranchComparison;
+  target: PullRequestTarget;
   title: string;
   body: string;
   draft: boolean;

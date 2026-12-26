@@ -149,11 +149,11 @@ pub async fn generate_commit_message(
     split_commit(&content)
 }
 
-/// A pull request title and description for the commits on HEAD that are not on `base`.
+/// A title and description for the exact comparison the user reviewed.
 pub async fn generate_pull_request_description(
     app: AppHandle,
     path: String,
-    base: String,
+    comparison: crate::git::BranchComparison,
     prompt: String,
 ) -> Result<GeneratedCommit, String> {
     let key = resolve_key(&app)?;
@@ -163,7 +163,7 @@ pub async fn generate_pull_request_description(
     }
     let path_buf = PathBuf::from(&path);
     let context = tauri::async_runtime::spawn_blocking(move || {
-        collect_pull_request_context(&path_buf, &base)
+        collect_pull_request_context(&path_buf, &comparison)
     })
     .await
     .map_err(|error| error.to_string())??;
@@ -183,7 +183,7 @@ pub async fn generate_pull_request_description(
     split_commit(&content)
 }
 
-const PULL_REQUEST_PROMPT: &str = "You write GitHub pull request descriptions. Reply with the title on the first line, at most 72 characters, in plain words with no prefix such as `feat:`. After a blank line, write the body in GitHub markdown: a `## Summary` section of one to three sentences on what changed and why, then a `## Changes` section with short bullet points that group related files. Add a `## Testing` section only when the commits or diff show tests. The commit list is complete. A shortened diff is a sample. Do not invent details and do not wrap the reply in a code fence.";
+const PULL_REQUEST_PROMPT: &str = "You write GitHub pull request descriptions. Reply with the title on the first line, at most 72 characters, in plain words with no prefix such as `feat:`. After a blank line, write the body in GitHub markdown: a `## Summary` section of one to three sentences on what changed and why, then a `## Changes` section with short bullet points that group related files. Add a `## Testing` section only when the commits or diff show tests. The commit list and diff may be shortened. Do not invent details and do not wrap the reply in a code fence.";
 
 fn pull_request_system_prompt(custom: &str) -> String {
     let custom = custom.trim();

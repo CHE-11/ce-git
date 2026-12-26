@@ -6,7 +6,10 @@ import type {
   AppRelease,
   AppSettings,
   BatchProgress,
+  BranchComparison,
   BranchDeletion,
+  BranchPreview,
+  BranchRef,
   BulkStashResult,
   CommitDiff,
   CommitRequest,
@@ -189,8 +192,16 @@ export function fileDiff(path: string, file: FileChange) {
   return invoke<FilePatch>("file_diff", { path, file });
 }
 
-export function listBranches(repo: string) {
-  return invoke<RepoBranch[]>("list_branches", { repo });
+export function listBranches(repo: string, includeTracked = false) {
+  return invoke<RepoBranch[]>("list_branches", { repo, includeTracked });
+}
+
+export function branchPreview(repo: string, head: BranchRef, base: BranchRef) {
+  return invoke<BranchPreview>("branch_preview", { repo, head, base });
+}
+
+export function branchFileDiff(repo: string, mergeBase: string, headSha: string, file: FileChange) {
+  return invoke<FilePatch>("branch_file_diff", { repo, mergeBase, headSha, file });
 }
 
 export function checkoutBranch(repo: string, name: string) {
@@ -382,8 +393,8 @@ export function checkoutPullRequest(path: string, number: number) {
   return invoke<string>("checkout_pull_request", { path, number });
 }
 
-export function generatePullRequestDescription(path: string, base: string, prompt: string) {
-  return invoke<GeneratedCommit>("generate_pull_request_description", { path, base, prompt });
+export function generatePullRequestDescription(path: string, comparison: BranchComparison, prompt: string) {
+  return invoke<GeneratedCommit>("generate_pull_request_description", { path, comparison, prompt });
 }
 
 export function openGithubUrl(url: string) {

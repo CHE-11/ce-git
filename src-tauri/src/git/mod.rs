@@ -1,4 +1,5 @@
 mod branch;
+mod branch_preview;
 mod changes;
 mod command;
 mod commit;
@@ -16,7 +17,11 @@ mod sync;
 mod undo;
 
 pub use branch::{
-    BranchDeletion, RepoBranch, checkout_branch, create_branch, delete_branch, list_branches,
+    BranchDeletion, RepoBranch, checkout_branch, comparison_branches, create_branch, delete_branch,
+    list_branches,
+};
+pub use branch_preview::{
+    BranchComparison, BranchPreview, BranchRef, branch_file_diff, branch_preview,
 };
 pub use changes::{contained_path, discard_change, discard_changes, ignore_change, restore_commit};
 pub use command::git_available;
@@ -662,6 +667,196 @@ mod tests {
         );
         configure(&clone);
         (tmp, seed, clone)
+    }
+
+    fn preview_ref(name: &str) -> super::BranchRef {
+        super::BranchRef {
+            name: name.to_string(),
+            kind: if name.starts_with("origin/") {
+                super::branch::BranchKind::Remote
+            } else {
+                super::branch::BranchKind::Local
+            },
+        }
+    }
+
+    #[test]
+    fn branch_preview_uses_merge_base_and_keeps_dirty_checkout_and_index() {
+        let (tmp, seed, repo) = tracking_clone("branch-preview");
+        run_git(&repo, &["switch", "-c", "feature/rename"]);
+        run_git(&repo, &["mv", "README.md", "moved file.md"]);
+        run_git(&repo, &["commit", "-m", "Rename the readme"]);
+        fs::write(repo.join("new.txt"), "feature only\nnext\n").unwrap();
+        fs::write(repo.join("image.bin"), [0, 2, 3]).unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "Add files", "-m", "Details"]);
+        run_git(&repo, &["switch", "main"]);
+        fs::write(seed.join("base.txt"), "base only\n").unwrap();
+        run_git(&seed, &["add", "."]);
+        run_git(&seed, &["commit", "-m", "Base commit"]);
+        run_git(&seed, &["push"]);
+        run_git(&repo, &["fetch"]);
+        fs::write(repo.join("README.md"), "staged work\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        fs::write(repo.join("README.md"), "dirty work\n").unwrap();
+        fs::write(repo.join("untracked.txt"), "keep\n").unwrap();
+        let before = git(&repo, &["status", "--porcelain"]).unwrap();
+        let index = git(&repo, &["write-tree"]).unwrap();
+        let base = preview_ref("origin/main");
+        let head = preview_ref("feature/rename");
+        let preview = super::branch_preview(&repo, head.clone(), base.clone()).unwrap();
+        assert_eq!((preview.ahead, preview.behind), (2, 1));
+        assert_eq!(preview.commits.len(), 2);
+        assert_eq!(preview.commits[0].body, "Details");
+        assert_eq!(preview.commits[1].subject, "Rename the readme");
+        assert_eq!(preview.files.len(), 3);
+        let file = |name| {
+            preview
+                .files
+                .iter()
+                .find(|f| f.change.path == name)
+                .unwrap()
+        };
+        assert_eq!(file("new.txt").additions, Some(2));
+        assert_eq!(file("image.bin").additions, None);
+        assert_eq!(
+            file("moved file.md").change.previous_path.as_deref(),
+            Some("README.md")
+        );
+        let patch = super::branch_file_diff(
+            &repo,
+            &preview.merge_base,
+            &preview.comparison.head_sha,
+            &file("new.txt").change,
+        )
+        .unwrap();
+        assert!(patch.patch.contains("+feature only"));
+        assert!(!patch.patch.contains("base only"));
+        let context = super::collect_pull_request_context(&repo, &preview.comparison).unwrap();
+        assert!(context.contains("Rename the readme") && context.contains("+feature only"));
+        assert!(!context.contains("dirty work") && !context.contains("Base commit"));
+        let target = preview.target.unwrap();
+        assert_eq!(target.head, "feature/rename");
+        assert!(target.remote_sha.is_none());
+        assert!(
+            git(
+                &repo,
+                &["show-ref", "--verify", "refs/remotes/origin/feature/rename"]
+            )
+            .is_err()
+        );
+        super::pull_request::prepare_pull_request(&repo, &preview.comparison, &target).unwrap();
+        assert_eq!(
+            git(&repo, &["rev-parse", "origin/feature/rename"])
+                .unwrap()
+                .trim(),
+            preview.comparison.head_sha
+        );
+        assert_eq!(
+            git(&repo, &["branch", "--show-current"]).unwrap().trim(),
+            "main"
+        );
+        assert_eq!(git(&repo, &["status", "--porcelain"]).unwrap(), before);
+        assert_eq!(git(&repo, &["write-tree"]).unwrap(), index);
+        assert_eq!(
+            fs::read_to_string(repo.join("README.md")).unwrap(),
+            "dirty work\n"
+        );
+        let remote =
+            super::branch_preview(&repo, preview_ref("origin/feature/rename"), base).unwrap();
+        let published = remote.target.unwrap();
+        assert_eq!(
+            published.remote_sha.as_ref(),
+            Some(&preview.comparison.head_sha)
+        );
+        assert!(
+            super::pull_request::prepare_pull_request(&repo, &remote.comparison, &published)
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn branch_preview_remote_only_keeps_detached_head_and_round_trips_pr_request() {
+        let (tmp, seed, repo) = tracking_clone("preview-remote");
+        run_git(&seed, &["switch", "-c", "feature/remote"]);
+        fs::write(seed.join("remote.txt"), "remote change\n").unwrap();
+        run_git(&seed, &["add", "."]);
+        run_git(&seed, &["commit", "-m", "Remote change"]);
+        run_git(&seed, &["push", "origin", "feature/remote"]);
+        run_git(&repo, &["fetch"]);
+        run_git(&repo, &["switch", "--detach"]);
+        let preview = super::branch_preview(
+            &repo,
+            preview_ref("origin/feature/remote"),
+            preview_ref("origin/main"),
+        )
+        .unwrap();
+        let wire = serde_json::to_value(&preview).unwrap();
+        assert_eq!(wire["comparison"]["head"]["kind"], "remote");
+        assert_eq!(wire["target"]["remoteSha"], wire["comparison"]["headSha"]);
+        let request: super::CreatePullRequestRequest = serde_json::from_value(serde_json::json!({
+            "comparison": wire["comparison"],
+            "target": wire["target"],
+            "title": "Remote change",
+            "draft": true,
+        }))
+        .unwrap();
+        assert_eq!(request.target.head, "feature/remote");
+        assert!(request.draft);
+        let pushed =
+            super::pull_request::prepare_pull_request(&repo, &request.comparison, &request.target)
+                .unwrap();
+        assert!(pushed.is_none());
+        assert!(super::status::current_branch(&repo).unwrap().detached);
+        assert!(!super::branch::ref_exists(&repo, "refs/heads/feature/remote"));
+        let _ = fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn branch_preview_rejects_stale_or_ambiguous_pushes() {
+        let (tmp, seed, repo) = tracking_clone("preview-stale");
+        let base = preview_ref("origin/main");
+        let head = preview_ref("feature");
+        run_git(&repo, &["switch", "-c", "feature"]);
+        let empty = super::branch_preview(&repo, head.clone(), base.clone()).unwrap();
+        assert!(empty.target.is_none() && empty.files.is_empty() && empty.ahead == 0);
+        assert!(super::branch_preview(&repo, preview_ref("main~1"), base.clone()).is_err());
+        assert!(super::branch_preview(&repo, base.clone(), base.clone()).is_err());
+        fs::write(repo.join("local.txt"), "local\n").unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-m", "Feature"]);
+        let preview = super::branch_preview(&repo, head.clone(), base.clone()).unwrap();
+        let target = preview.target.unwrap();
+        let mut wrong = target.clone();
+        wrong.head = "main".into();
+        assert!(
+            super::pull_request::prepare_pull_request(&repo, &preview.comparison, &wrong).is_err()
+        );
+        run_git(&seed, &["switch", "-c", "feature"]);
+        fs::write(seed.join("other.txt"), "other\n").unwrap();
+        run_git(&seed, &["add", "."]);
+        run_git(&seed, &["commit", "-m", "Other work"]);
+        run_git(&seed, &["push", "origin", "feature"]);
+        let error = super::pull_request::prepare_pull_request(&repo, &preview.comparison, &target)
+            .unwrap_err();
+        assert!(error.contains("origin changed"), "{error}");
+        run_git(&repo, &["fetch"]);
+        let divergent = super::branch_preview(&repo, head.clone(), base.clone()).unwrap();
+        assert!(divergent.target.is_none());
+        run_git(
+            &repo,
+            &["branch", "--set-upstream-to=origin/main", "feature"],
+        );
+        let tracks_base = super::branch_preview(&repo, head, base).unwrap();
+        assert!(tracks_base.target.is_none());
+        run_git(&repo, &["commit", "--allow-empty", "-m", "New tip"]);
+        assert!(super::collect_pull_request_context(&repo, &preview.comparison).is_err());
+        assert!(
+            super::pull_request::prepare_pull_request(&repo, &preview.comparison, &target).is_err()
+        );
+        let _ = fs::remove_dir_all(tmp);
     }
 
     #[test]

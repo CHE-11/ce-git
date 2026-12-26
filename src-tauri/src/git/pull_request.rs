@@ -6,13 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::branch::{checkout_branch, clean_branch_name, ref_exists};
+use super::branch_preview::{BranchComparison, PullRequestTarget};
 use super::command::git;
 use super::diff::{ensure_repo, truncate_text};
 use super::github::{GithubSession, github_session, valid_full_name};
-use super::status::{
-    ahead_behind, current_branch, is_gist_url, origin_url, resolve_default_branch,
-};
-use super::sync::{Outcome, pull_default, push_repo};
+use super::status::{current_branch, is_gist_url, origin_url, resolve_default_branch};
+use super::sync::{Outcome, pull_default};
 
 const NEEDS_GITHUB: &str = "Pull requests need a GitHub origin remote.";
 const LIST_LIMIT: u32 = 100;
@@ -174,7 +173,8 @@ pub struct PullRequestCounts {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePullRequestRequest {
-    pub base: String,
+    pub comparison: BranchComparison,
+    pub target: PullRequestTarget,
     pub title: String,
     #[serde(default)]
     pub body: String,
@@ -872,72 +872,47 @@ pub async fn pull_request_detail(path: String, number: u64) -> Result<PullReques
     })
 }
 
-struct PushTarget {
-    branch: String,
-    head: String,
+/// Check both published tips before any write. Never infer the source from HEAD.
+pub(super) fn prepare_pull_request(
+    repo: &Path,
+    comparison: &BranchComparison,
+    target: &PullRequestTarget,
+) -> Result<Option<String>, String> {
+    comparison.verify(repo)?;
+    if comparison.target(repo)? != *target {
+        return Err("The push destination changed. Refresh the comparison.".into());
+    }
+    let head_ref = format!("refs/heads/{}", target.head);
+    let base_ref = format!("refs/heads/{}", target.base);
+    let refs = git(
+        repo,
+        &["ls-remote", "--heads", "origin", &head_ref, &base_ref],
+    )?;
+    let remote_tip = |name: &str| {
+        refs.lines()
+            .filter_map(|line| line.split_once('\t'))
+            .find_map(|(sha, branch)| (branch == name).then_some(sha))
+    };
+    if remote_tip(&base_ref) != Some(comparison.base_sha.as_str())
+        || remote_tip(&head_ref) != target.remote_sha.as_deref()
+    {
+        return Err("Branches on origin changed. Fetch and review the comparison again.".into());
+    }
+    if target.remote_sha.as_ref() == Some(&comparison.head_sha) {
+        return Ok(None);
+    }
+    push_reviewed_commit(repo, &comparison.head_sha, &head_ref)?;
+    Ok(Some(format!(
+        "Pushed {} to origin/{}",
+        comparison.head.name, target.head
+    )))
 }
 
-/// Pushes the current branch when GitHub does not have its latest commits yet.
-fn push_for_pull_request(path: &Path, base: &str) -> Result<(PushTarget, Option<String>), String> {
-    let current = current_branch(path)?;
-    if current.detached {
-        return Err("Check out a branch before opening a pull request.".into());
-    }
-    if !current.has_commits {
-        return Err("Commit something before opening a pull request.".into());
-    }
-    if current.name == base {
-        return Err(format!(
-            "{base} is the base branch. Switch to the branch with your changes."
-        ));
-    }
-    let upstream = git(
-        path,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-    )
-    .ok()
-    .map(|value| value.trim().to_string())
-    .filter(|value| !value.is_empty());
-    let (ahead, _) = ahead_behind(path);
-    let mut note = None;
-    if upstream.is_none() || ahead > 0 {
-        match push_repo(path) {
-            Outcome::Ok(message) => note = Some(message),
-            Outcome::Skipped(_) => {}
-            Outcome::Failed(error) | Outcome::Conflict(error) => {
-                return Err(format!("Could not push {}: {error}", current.name));
-            }
-        }
-    }
-    let upstream = git(
-        path,
-        &[
-            "rev-parse",
-            "--abbrev-ref",
-            "--symbolic-full-name",
-            "@{upstream}",
-        ],
-    )
-    .ok()
-    .map(|value| value.trim().to_string());
-    let head = upstream
-        .as_deref()
-        .and_then(|upstream| upstream.strip_prefix("origin/"))
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&current.name)
-        .to_string();
-    Ok((
-        PushTarget {
-            branch: current.name,
-            head,
-        },
-        note,
-    ))
+fn push_reviewed_commit(repo: &Path, sha: &str, head_ref: &str) -> Result<(), String> {
+    let refspec = format!("{sha}:{head_ref}");
+    git(repo, &["push", "--no-follow-tags", "origin", &refspec])
+        .map(|_| ())
+        .map_err(|error| format!("Could not push {head_ref}: {error}"))
 }
 
 pub async fn create_pull_request(
@@ -948,17 +923,42 @@ pub async fn create_pull_request(
     if title.is_empty() {
         return Err("Enter a title for the pull request.".into());
     }
-    let base = clean_branch_name(&request.base)?;
     let context = repo_context(&path).await?;
-    let repo_path = context.path.clone();
-    let push_base = base.clone();
-    let (target, note) = blocking(move || push_for_pull_request(&repo_path, &push_base)).await??;
-    if target.head == base {
+    let target = request.target;
+    let base = &target.base;
+    let existing: Vec<Value> = context
+        .session
+        .get_json(
+            &context.remote.api(&format!(
+                "/pulls?state=open&head={}%3A{}&base={}&per_page=1",
+                encode_ref(&context.remote.owner),
+                encode_ref(&target.head),
+                encode_ref(base)
+            )),
+            "Could not check for an existing pull request",
+        )
+        .await?;
+    if let Some(pull) = existing.first() {
         return Err(format!(
-            "{} tracks {base}. Push it to its own branch first.",
-            target.branch
+            "Pull request #{} already exists from {} into {base}.",
+            count(pull, "/number"),
+            target.head
         ));
     }
+    let repo_path = context.path.clone();
+    let push_target = target.clone();
+    let remote = context.remote.full_name();
+    let note = blocking(move || {
+        if push_target.remote_sha.as_ref() != Some(&request.comparison.head_sha) {
+            let urls = git(&repo_path, &["remote", "get-url", "--push", "--all", "origin"])?;
+            if urls.lines().count() != 1 || !parse_github_remote(urls.trim())
+                .is_some_and(|dest| dest.full_name().eq_ignore_ascii_case(&remote))
+            {
+                return Err("The push URL differs from the GitHub repository. Push separately, then refresh.".into());
+            }
+        }
+        prepare_pull_request(&repo_path, &request.comparison, &push_target)
+    }).await??;
     let body = json!({
         "title": title,
         "head": target.head,
@@ -974,7 +974,11 @@ pub async fn create_pull_request(
             Some(&body),
             "Could not open the pull request",
         )
-        .await?;
+        .await
+        .map_err(|error| match &note {
+            Some(note) => format!("{note}. {error}"),
+            None => error,
+        })?;
     let created: Value = serde_json::from_str(&reply)
         .map_err(|_| "GitHub returned an unexpected pull request.".to_string())?;
     let number = count(&created, "/number");
@@ -1507,43 +1511,42 @@ async fn count_chunk(session: &GithubSession, chunk: &[CountTarget]) -> Vec<Pull
         .collect()
 }
 
-/// Commit log and diff between `base` and HEAD, for writing a pull request description.
-pub fn collect_pull_request_context(path: &Path, base: &str) -> Result<String, String> {
-    ensure_repo(path)?;
-    let base = clean_branch_name(base)?;
-    let base_ref = if ref_exists(path, &format!("refs/remotes/origin/{base}")) {
-        format!("origin/{base}")
-    } else if ref_exists(path, &format!("refs/heads/{base}")) {
-        base.clone()
-    } else {
-        return Err(format!(
-            "Branch {base} was not found. Refresh and try again."
-        ));
-    };
-    let range = format!("{base_ref}..HEAD");
+/// Use the selected commits even when another branch is checked out.
+pub fn collect_pull_request_context(
+    path: &Path,
+    comparison: &BranchComparison,
+) -> Result<String, String> {
+    comparison.verify(path)?;
+    let base = &comparison.base.name;
+    let head = &comparison.head.name;
+    let range = format!("{}..{}", comparison.base_sha, comparison.head_sha);
     let log = git(
         path,
-        &[
-            "log",
-            "--no-merges",
-            "-n",
-            "60",
-            "--format=- %s%n%b",
-            &range,
-        ],
+        &["log", "-n", "60", "--format=- %s%n%b", &range, "--"],
     )?;
     if log.trim().is_empty() {
-        return Err(format!(
-            "This branch has no commits that are not on {base}."
-        ));
+        return Err(format!("{head} has no new commits relative to {base}."));
     }
-    let three_dot = format!("{base_ref}...HEAD");
-    let stat = git(path, &["diff", "--stat", &three_dot]).unwrap_or_default();
-    let diff = git(path, &["diff", &three_dot]).unwrap_or_default();
+    let range = format!("{}...{}", comparison.base_sha, comparison.head_sha);
+    let stat = git(
+        path,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--stat",
+            &range,
+            "--",
+        ],
+    )?;
+    let diff = git(
+        path,
+        &["diff", "--no-ext-diff", "--no-textconv", &range, "--"],
+    )?;
     let (log, _) = truncate_text(log.trim(), AI_LOG_LIMIT);
     let (diff, cut) = truncate_text(&diff, AI_DIFF_LIMIT);
     Ok(format!(
-        "Base branch: {base}\n\nCommits:\n{log}\n\nChanged files:\n{}\n\nDiff{}:\n{diff}",
+        "Base branch: {base}\nSource branch: {head}\n\nCommits:\n{log}\n\nChanged files:\n{}\n\nDiff{}:\n{diff}",
         stat.trim(),
         if cut { " (shortened)" } else { "" }
     ))

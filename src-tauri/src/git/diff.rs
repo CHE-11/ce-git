@@ -126,7 +126,7 @@ fn is_commit_id(value: &str) -> bool {
     (4..=64).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn parse_name_status(output: &str) -> Vec<FileChange> {
+pub(super) fn parse_name_status(output: &str) -> Vec<FileChange> {
     let mut tokens = output.split('\0').filter(|token| !token.is_empty());
     let mut files = Vec::new();
     while let Some(code) = tokens.next() {

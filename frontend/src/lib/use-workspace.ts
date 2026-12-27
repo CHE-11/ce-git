@@ -67,15 +67,17 @@ import {
 } from "./editors";
 import { publishToolbarLabels, readToolbarLabels } from "../components/Toolbar/toolbar-labels";
 import { publishTreeStyle, readTreeStyle, type TreeStyle } from "./tree-style";
+import { activeCheck, BACKGROUND, type DetailSnapshot, FETCH_BATCH_SIZE, FOCUSED, LOCAL_BATCH_SIZE, RefreshQueue } from "./workspace-refresh";
 import { clampZoom, publishZoom, readZoom, ZOOM_EVENT } from "./zoom";
 
 export type SelectMode = "replace" | "toggle" | "range";
 
 const VERBOSITY_KEY = "ce-git.commit-verbosity";
 const PROMPT_KEY = "ce-git.commit-prompt";
-const ACTIVE_CHECK_INTERVAL_MS = 2_000;
-const TREE_CHECK_INTERVAL_MS = 10_000;
-const FULL_REFRESH_INTERVAL_MS = 60_000;
+
+function refreshIntervals() {
+  return document.hasFocus() ? FOCUSED : BACKGROUND;
+}
 
 function readPromptSlot(): number {
   try {
@@ -156,6 +158,14 @@ function statusKey(status: RepoStatus) {
 function sameStatuses(current: Record<string, RepoStatus>, rows: readonly RepoStatus[]) {
   const keys = Object.keys(current);
   return keys.length === rows.length && rows.every((row) => current[row.path] && statusKey(current[row.path]) === statusKey(row));
+}
+
+function mergeStatuses(current: Record<string, RepoStatus>, rows: readonly RepoStatus[]) {
+  const changed = rows.filter((row) => !current[row.path] || statusKey(current[row.path]) !== statusKey(row));
+  if (!changed.length) {
+    return current;
+  }
+  return { ...current, ...Object.fromEntries(changed.map((row) => [row.path, row])) };
 }
 
 function diffKey(diff: RepoDiff | null) {
@@ -253,12 +263,12 @@ export function useWorkspace() {
   const gitReadyRef = useRef(true);
   const scanRef = useRef<Promise<string[]> | null>(null);
   const statusPollRef = useRef<Promise<void> | null>(null);
-  const lastTreeCheckRef = useRef(Date.now());
+  const localQueue = useRef(new RefreshQueue());
+  const lastDetailsRef = useRef<DetailSnapshot | null>(null);
   const fullRefreshRef = useRef<Promise<void> | null>(null);
-  const lastFullRefreshRef = useRef(Date.now());
+  const fetchQueue = useRef(new RefreshQueue());
   const workRevisionRef = useRef(0);
   const refreshingActiveRef = useRef(false);
-  const statusesRef = useRef<Record<string, RepoStatus>>({});
   const activePathRef = useRef<string | null>(null);
   const selectedPathsRef = useRef<string[]>([]);
   const lastOpenedRef = useRef<string | null>(null);
@@ -327,10 +337,6 @@ export function useWorkspace() {
     void patchAppSettings({ lastOpenedRepo: activePath }).catch((caught) => setError(messageOf(caught)));
   }, [activePath]);
 
-  useEffect(() => {
-    statusesRef.current = statuses;
-  }, [statuses]);
-
   const loadStatuses = useCallback(async (paths: string[], quiet = false, fetchRemote = false) => {
     if (paths.length === 0) {
       setStatuses((current) => (Object.keys(current).length === 0 ? current : {}));
@@ -340,7 +346,12 @@ export function useWorkspace() {
       setStatusLoading(true);
     }
     try {
-      const rows = await repoStatuses(paths, fetchRemote);
+      const rows: RepoStatus[] = [];
+      for (let i = 0; i < paths.length; i += LOCAL_BATCH_SIZE) {
+        const batch = await repoStatuses(paths.slice(i, i + LOCAL_BATCH_SIZE), fetchRemote);
+        rows.push(...batch);
+      }
+      localQueue.current.reset();
       setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
       if (fetchRemote) {
         const failed = rows.filter((row) => row.error?.startsWith("git fetch failed"));
@@ -454,7 +465,7 @@ export function useWorkspace() {
             setError((current) => (current === previous ? null : current));
           }
           const discovered = results.flatMap((result) => (result.tree ? [result.tree] : []));
-          // The scheduled refresh just polled local status and will fetch each repo next.
+          // The scheduled refresh already checks local status in small batches.
           if (quiet && sameTrees(sourceTreesRef.current, discovered)) {
             return repoPathsRef.current;
           }
@@ -555,7 +566,11 @@ export function useWorkspace() {
         }
         return;
       }
-      await reloadTrees(roots, false, source === "startup");
+      const paths = await reloadTrees(roots);
+      if (source === "startup") {
+        // Show local changes without waiting for every remote to respond.
+        fetchQueue.current.reset(paths, activePathRef.current);
+      }
     },
     [applyVisibleTrees, loadStatuses, refreshThemeCss, reloadTrees],
   );
@@ -924,15 +939,15 @@ export function useWorkspace() {
 
   const refresh = async () => {
     if (rootPathsRef.current.length > 0) {
-      lastFullRefreshRef.current = Date.now();
       workRevisionRef.current += 1;
       await reloadTrees(rootPathsRef.current, false, true);
+      fetchQueue.current.reset();
       setDetailToken((token) => token + 1);
       void loadPrCounts(repoPathsRef.current);
     }
   };
 
-  const checkForChanges = useCallback(async () => {
+  const checkForChanges = useCallback(async (resumed: boolean) => {
     if (
       document.hidden ||
       pointerDownRef.current > 0 ||
@@ -951,12 +966,16 @@ export function useWorkspace() {
     }
     const epoch = interactionEpoch.current;
     const active = paths.find((path) => pathEquals(path, activePathRef.current ?? ""));
-    const now = Date.now();
-    const checkTree = !fullRefreshRef.current && now - lastTreeCheckRef.current >= TREE_CHECK_INTERVAL_MS;
-    if (!checkTree && !active) {
+    const intervals = refreshIntervals();
+    const queue = localQueue.current;
+    if (queue.due(intervals.tree)) {
+      queue.reset(paths);
+    }
+    const pollPaths = queue.take(paths, LOCAL_BATCH_SIZE, active);
+    if (pollPaths.length === 0) {
+      queue.finishBatch();
       return;
     }
-    const pollPaths = checkTree || !active ? paths : [active];
     const diffRequestAtStart = diffRequestRef.current;
     const historyRequestAtStart = historyRequestRef.current;
 
@@ -966,29 +985,32 @@ export function useWorkspace() {
         rows = await repoStatuses(pollPaths);
       } catch {
         return;
+      } finally {
+        queue.finishBatch();
       }
       if (!pollStillCurrent(epoch, paths)) {
         return;
       }
-      if (checkTree) {
-        lastTreeCheckRef.current = now;
-        setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
-      } else if (rows.length > 0) {
-        const row = rows[0];
-        setStatuses((current) => {
-          const previous = current[row.path];
-          return previous && statusKey(previous) === statusKey(row) ? current : { ...current, [row.path]: row };
-        });
-      }
+      setStatuses((current) => mergeStatuses(current, rows));
 
       if (!active || !activePathRef.current || !pathEquals(active, activePathRef.current)) {
+        return;
+      }
+      const row = rows.find((item) => item.path === active);
+      if (!row) {
+        return;
+      }
+      // Compare with the last detail read, since a remote batch can update the tree independently.
+      const key = statusKey(row);
+      const check = activeCheck(lastDetailsRef.current, key, row.dirty, intervals.details, resumed);
+      if (check === "none") {
         return;
       }
       try {
         const [diffResult, stashResult, commitResult] = await Promise.allSettled([
           repoDiff(active),
-          listStashes(active),
-          lastCommit(active),
+          check === "all" ? listStashes(active) : undefined,
+          check === "all" ? lastCommit(active) : undefined,
         ]);
         if (
           diffRequestRef.current !== diffRequestAtStart ||
@@ -1002,11 +1024,18 @@ export function useWorkspace() {
           const next = diffResult.value;
           setDiff((current) => (diffKey(current) === diffKey(next) ? current : next));
         }
-        if (stashResult.status === "fulfilled") {
+        if (check === "all" && diffResult.status === "fulfilled") {
+          lastDetailsRef.current = { key, at: Date.now() };
+        }
+        if (stashResult.status === "fulfilled" && stashResult.value !== undefined) {
           const listed = stashResult.value;
           setStashes((current) => (stashKey(current) === stashKey(listed) ? current : listed));
         }
-        if (commitResult.status === "fulfilled" && historyRequestRef.current === historyRequestAtStart) {
+        if (
+          commitResult.status === "fulfilled" &&
+          commitResult.value !== undefined &&
+          historyRequestRef.current === historyRequestAtStart
+        ) {
           const next = commitResult.value;
           setHeadCommit((current) =>
             current?.hash === next?.hash &&
@@ -1054,24 +1083,30 @@ export function useWorkspace() {
     const up = () => {
       pointerDownRef.current = Math.max(0, pointerDownRef.current - 1);
     };
-    const tick = () => {
-      if (!document.hidden && pointerDownRef.current === 0) {
-        // The full refresh waits for the local poll to release its in-flight guard.
-        void checkRef.current().then(() => {
-          if (!cancelled && !statusPollRef.current && Date.now() - lastFullRefreshRef.current >= FULL_REFRESH_INTERVAL_MS) {
-            void fullRefreshRunRef.current();
-          }
-        });
+    let lastTick = Date.now();
+    const tick = (resumed = false) => {
+      if (document.hidden || pointerDownRef.current > 0 || statusPollRef.current) {
+        return;
       }
+      const now = Date.now();
+      const scheduled = now - lastTick >= refreshIntervals().tick;
+      if (!scheduled && !resumed) {
+        return;
+      }
+      if (scheduled) {
+        lastTick = now;
+      }
+      void checkRef.current(resumed).then(() => {
+        if (scheduled && !cancelled && !statusPollRef.current) {
+          void fullRefreshRunRef.current();
+        }
+      });
     };
     const blur = () => {
       pointerDownRef.current = 0;
     };
-    const resume = () => {
-      lastTreeCheckRef.current = 0;
-      tick();
-    };
-    const timer = window.setInterval(tick, ACTIVE_CHECK_INTERVAL_MS);
+    const resume = () => tick(true);
+    const timer = window.setInterval(tick, FOCUSED.tick);
     document.addEventListener("visibilitychange", resume);
     window.addEventListener("focus", resume);
     window.addEventListener("blur", blur);
@@ -1292,10 +1327,7 @@ export function useWorkspace() {
     });
   }, []);
 
-  /**
-   * Re-scan the open folders and fetch every repository in the background. Waits for a quiet moment instead
-   * of interrupting work, and drops its statuses when an action changed a repository while it was fetching.
-   */
+  /** Re-scan once per pass, then fetch at most one batch on each scheduled tick. */
   const fullRefresh = useCallback(async () => {
     if (
       fullRefreshRef.current ||
@@ -1315,24 +1347,40 @@ export function useWorkspace() {
     if (roots.length === 0) {
       return;
     }
-    lastFullRefreshRef.current = Date.now();
-
+    const queue = fetchQueue.current;
     const run = (async () => {
-      const paths = await reloadTrees(roots, true);
-      if (paths.length === 0 || !samePaths(roots, rootPathsRef.current)) {
+      const revision = workRevisionRef.current;
+      if (queue.due(refreshIntervals().remote)) {
+        const previous = repoPathsRef.current;
+        const discovered = await reloadTrees(roots, true);
+        if (revision !== workRevisionRef.current || !samePaths(roots, rootPathsRef.current)) {
+          return;
+        }
+        queue.reset(discovered, activePathRef.current);
+        // A changed path list triggers its own PR count request.
+        if (samePaths(discovered, previous)) {
+          void loadPrCounts(discovered);
+        } else {
+          return;
+        }
+      }
+      const paths = repoPathsRef.current;
+      const batch = queue.take(paths, FETCH_BATCH_SIZE);
+      if (!batch.length) {
+        queue.finishBatch();
         return;
       }
-      const revision = workRevisionRef.current;
       let rows: RepoStatus[];
       try {
-        rows = await repoStatuses(paths, true);
+        rows = await repoStatuses(batch, true);
       } catch {
         return;
+      } finally {
+        queue.finishBatch();
       }
       if (workRevisionRef.current === revision && samePaths(paths, repoPathsRef.current)) {
-        setStatuses((current) => (sameStatuses(current, rows) ? current : Object.fromEntries(rows.map((row) => [row.path, row]))));
+        setStatuses((current) => mergeStatuses(current, rows));
       }
-      void loadPrCounts(paths);
     })();
 
     fullRefreshRef.current = run;

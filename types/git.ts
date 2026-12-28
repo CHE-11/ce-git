@@ -54,6 +54,16 @@ export interface RepoBranch {
   current: boolean;
   /** Upstream of a local branch, such as `origin/main`. */
   upstream: string | null;
+  /** Checkout path when Git has this local branch in use. */
+  worktreePath: string | null;
+  /** Whether the checkout is a linked worktree eligible for removal. */
+  linkedWorktree: boolean;
+}
+
+export interface WorktreeRemoval {
+  branch: string;
+  path: string;
+  includeIgnored: boolean;
 }
 
 export type BranchRef = Pick<RepoBranch, "kind" | "name">;

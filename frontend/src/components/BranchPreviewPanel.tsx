@@ -1,9 +1,10 @@
 import { ArrowRightLeft, FileDiff, GitBranch, GitCommitHorizontal, GitPullRequestCreate, Loader2, RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { BranchPreview, FilePatch, RepoBranch } from "../../../types/git";
+import type { BranchPreview, FileChange, FilePatch, RepoBranch, RepoDiff } from "../../../types/git";
 import { branchKey, preferredBase, useBranchPreview } from "../lib/branch-preview";
 import { cn } from "../lib/cn";
-import { branchFileDiff } from "../lib/git-client";
+import { statusMark } from "../lib/file-status";
+import { branchFileDiff, fileDiff, repoDiff } from "../lib/git-client";
 import { messageOf } from "../lib/tree";
 import { Button } from "./Button";
 import { DiffView } from "./RepoDetails/DiffView";
@@ -21,15 +22,16 @@ type Props = {
   onCreatePr: (preview: BranchPreview) => void;
 };
 
-type PreviewFile = BranchPreview["files"][number];
+type PreviewFile = FileChange & Partial<Pick<BranchPreview["files"][number], "additions" | "deletions">>;
 
-function FileDiffPanel({ repo, preview, file }: { repo: string; preview: BranchPreview; file: PreviewFile }) {
+function FileDiffPanel({ repo, preview, file }: { repo: string; preview?: BranchPreview; file: FileChange }) {
   const [patch, setPatch] = useState<FilePatch>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    void branchFileDiff(repo, preview.mergeBase, preview.comparison.headSha, file)
+    const request = preview ? branchFileDiff(repo, preview.mergeBase, preview.comparison.headSha, file) : fileDiff(repo, file);
+    void request
       .then((result) => { if (active) setPatch(result); })
       .catch((failure) => { if (active) setError(messageOf(failure)); });
     return () => { active = false; };
@@ -47,14 +49,12 @@ function FileDiffPanel({ repo, preview, file }: { repo: string; preview: BranchP
   return <DiffView idPrefix="branch-" patch={patch.patch} truncated={patch.truncated} filePath={patch.path} />;
 }
 
-const marks: Record<string, string> = { added: "A", deleted: "D", modified: "M", renamed: "R", copied: "C", typechange: "T" };
-
-function PreviewFiles({ repo, preview }: { repo: string; preview: BranchPreview }) {
+function PreviewFiles({ repo, preview, files }: { repo: string; preview?: BranchPreview; files: PreviewFile[] }) {
   const [query, setQuery] = useState("");
   const [path, setPath] = useState("");
   const needle = query.trim().toLowerCase();
-  const files = preview.files.filter((file) => !needle || file.path.toLowerCase().includes(needle) || file.previousPath?.toLowerCase().includes(needle));
-  const selected = files.find((file) => file.path === path) ?? files[0];
+  const visible = files.filter((file) => !needle || file.path.toLowerCase().includes(needle) || file.previousPath?.toLowerCase().includes(needle));
+  const selected = visible.find((file) => file.path === path) ?? visible[0];
   return (
     <div id="branch-preview-files" className="flex min-h-0 flex-1 flex-col lg:flex-row">
       <div id="branch-files-pane" className="flex max-h-36 shrink-0 flex-col border-b border-zinc-800 lg:max-h-none lg:w-[32%] lg:border-r lg:border-b-0">
@@ -68,9 +68,10 @@ function PreviewFiles({ repo, preview }: { repo: string; preview: BranchPreview 
           onChange={(event) => setQuery(event.target.value)}
         />
         <div id="branch-files-list" className="min-h-0 overflow-auto pb-1">
-          {files.length === 0 && <p id="branch-files-empty" className="px-3 py-1 text-xs text-zinc-400">No matching files.</p>}
-          {files.map((file, index) => {
+          {visible.length === 0 && <p id="branch-files-empty" className="px-3 py-1 text-xs text-zinc-400">No matching files.</p>}
+          {visible.map((file, index) => {
             const id = `branch-file-${index}`;
+            const mark = statusMark(file.status);
             const slash = file.path.lastIndexOf("/");
             const label = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
             return (
@@ -83,8 +84,8 @@ function PreviewFiles({ repo, preview }: { repo: string; preview: BranchPreview 
                 className={cn("flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs hover:bg-zinc-800", file === selected && "bg-sky-950/70 text-sky-100")}
                 onClick={() => setPath(file.path)}
               >
-                <span id={`${id}-mark`} aria-label={file.status} className={cn("w-3 shrink-0 text-center font-mono", file.status === "added" ? "text-emerald-400" : file.status === "deleted" ? "text-red-400" : "text-amber-300")}>
-                  {marks[file.status] ?? "·"}
+                <span id={`${id}-mark`} aria-label={mark.label} className={cn("w-3 shrink-0 text-center font-mono", mark.className)}>
+                  {mark.letter}
                 </span>
                 <span id={`${id}-path`} className="min-w-0 flex-1">
                   <span id={`${id}-name`} className="block truncate">{file.path.slice(slash + 1)}</span>
@@ -94,7 +95,7 @@ function PreviewFiles({ repo, preview }: { repo: string; preview: BranchPreview 
                     </span>
                   )}
                 </span>
-                {file.additions === null ? <span id={`${id}-binary`} className="text-zinc-400">Binary</span> : (
+                {file.additions === null ? <span id={`${id}-binary`} className="text-zinc-400">Binary</span> : file.additions !== undefined && (
                   <span id={`${id}-counts`} className="shrink-0 text-[11px] tabular-nums">
                     <span id={`${id}-added`} className="text-emerald-400">+{file.additions}</span>{" "}
                     <span id={`${id}-removed`} className="text-red-400">−{file.deletions}</span>
@@ -154,20 +155,64 @@ function PreviewDetails({ repo, preview }: { repo: string; preview: BranchPrevie
           })}
         </div>
       ) : files.length ? (
-        <PreviewFiles repo={repo} preview={preview} />
+        <PreviewFiles repo={repo} preview={preview} files={files} />
       ) : <p id="branch-no-files" className="p-4 text-sm text-zinc-400">These commits leave no net file changes.</p>}
     </>
   );
 }
 
-export function BranchPreviewPanel({ repoPath, head, branches, baseKey, onBaseChange, onSwap, defaultBranch, github, locked, onCreatePr }: Props) {
+function WorktreeChanges({ path }: { path: string }) {
+  const [result, setResult] = useState<{ diff: RepoDiff } | { error: string }>();
+  useEffect(() => {
+    let active = true;
+    void repoDiff(path)
+      .then((diff) => { if (active) setResult({ diff }); })
+      .catch((error) => { if (active) setResult({ error: messageOf(error) }); });
+    return () => { active = false; };
+  }, [path]);
+
+  if (!result) return <p id="branch-worktree-loading" role="status" className="p-4 text-sm text-zinc-400">Loading worktree changes…</p>;
+  if ("error" in result) return <p id="branch-worktree-error" role="alert" className="p-4 text-sm wrap-anywhere text-red-300">{result.error}</p>;
+  if (!result.diff.files.length) return <p id="branch-worktree-clean" className="p-4 text-sm text-zinc-400">No uncommitted changes in this worktree.</p>;
+  return <PreviewFiles repo={path} files={result.diff.files} />;
+}
+
+export function BranchPreviewPanel(props: Props) {
+  const { head, locked } = props;
+  const worktree = !head.current ? head.worktreePath : null;
+  const [showWorktree, setShowWorktree] = useState(true);
+  const [worktreeRevision, setWorktreeRevision] = useState(0);
+
+  return (
+    <section id="branch-preview" aria-label="Branch preview" className="flex h-[65vh] min-h-80 min-w-0 flex-col bg-zinc-950/60 md:h-full">
+      {worktree && (
+        <div id="branch-worktree-header" className="flex flex-wrap items-center gap-2 border-b border-zinc-800 px-4 py-2">
+          <Button id="branch-worktree-tab" size="sm" variant={showWorktree ? "secondary" : "ghost"} aria-pressed={showWorktree} disabled={locked} onClick={() => setShowWorktree(true)}>
+            Worktree changes
+          </Button>
+          <Button id="branch-comparison-tab" size="sm" variant={showWorktree ? "ghost" : "secondary"} aria-pressed={!showWorktree} disabled={locked} onClick={() => setShowWorktree(false)}>
+            Compare commits
+          </Button>
+          {showWorktree && (
+            <Button id="branch-worktree-refresh" size="sm" variant="ghost" className="ml-auto" aria-label="Reload worktree changes" title={worktree} disabled={locked} onClick={() => setWorktreeRevision((revision) => revision + 1)}>
+              <RefreshCw id="branch-worktree-refresh-icon" className="size-4" />
+            </Button>
+          )}
+        </div>
+      )}
+      {worktree && showWorktree ? <WorktreeChanges key={`${worktree}:${worktreeRevision}`} path={worktree} /> : <BranchComparison {...props} />}
+    </section>
+  );
+}
+
+function BranchComparison({ repoPath, head, branches, baseKey, onBaseChange, onSwap, defaultBranch, github, locked, onCreatePr }: Props) {
   const options = branches.filter((branch) => branchKey(branch) !== branchKey(head));
   const base = options.find((branch) => branchKey(branch) === baseKey) ?? preferredBase(branches, head, defaultBranch);
   const { preview, error, reload } = useBranchPreview(repoPath, head, base);
   const reason = github ? preview?.blockedReason : "Pull requests require a GitHub origin.";
   const needsPush = preview?.target && preview.target.remoteSha !== preview.comparison.headSha;
   return (
-    <section id="branch-preview" aria-label="Branch comparison" className="flex h-[65vh] min-h-80 min-w-0 flex-col bg-zinc-950/60 md:h-full">
+    <>
       <div id="branch-comparison" className="space-y-2 px-4 py-3">
         <div id="branch-compare-row" className="flex flex-wrap items-center gap-2 text-sm">
           <GitBranch id="branch-source-icon" className="size-4 shrink-0 text-sky-400" />
@@ -208,6 +253,6 @@ export function BranchPreviewPanel({ repoPath, head, branches, baseKey, onBaseCh
         : error ? <p id="branch-preview-error" role="alert" className="p-4 text-sm wrap-anywhere text-red-300">{error}</p>
         : preview ? <PreviewDetails key={`${branchKey(base)}:${preview.comparison.headSha}:${preview.comparison.baseSha}`} repo={repoPath} preview={preview} />
         : <p id="branch-preview-loading" role="status" className="m-auto flex items-center gap-2 text-sm text-zinc-400"><Loader2 id="branch-loading-icon" className="size-4 animate-spin" /> Comparing commits…</p>}
-    </section>
+    </>
   );
 }

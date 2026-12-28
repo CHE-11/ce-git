@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BranchDeletion, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary } from "../../../types/git";
+import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BranchDeletion, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary, WorktreeRemoval } from "../../../types/git";
 import type { PullRequestActionResult } from "./pull-requests";
 import {
   aiSettings,
@@ -22,6 +22,7 @@ import {
   checkoutBranch as checkoutBranchRequest,
   createBranch as createBranchRequest,
   deleteBranch as deleteBranchRequest,
+  removeWorktree as removeWorktreeRequest,
   createPullRequest as createPullRequestRequest,
   pullRequestCounts,
   dropStash,
@@ -1491,6 +1492,65 @@ export function useWorkspace() {
     }
   };
 
+  const openWorktree = async (path: string, branch: string) => {
+    beginWork("branch");
+    setError(null);
+    try {
+      const [row] = await repoStatuses([path]);
+      if (!row || row.error) {
+        throw new Error(row?.error ?? "The worktree could not be opened.");
+      }
+      if (row.detached || row.branch !== branch) {
+        throw new Error("The worktree switched branches. Reload the branch list and try again.");
+      }
+
+      const roots = rootPathsRef.current;
+      const existing = repoPathsRef.current.find((repo) => pathEquals(repo, path));
+      if (existing) {
+        selectRepo(existing, "replace");
+        return;
+      }
+
+      if (!roots.some((root) => pathEquals(root, path))) {
+        await persistRoots([...roots, path]);
+      }
+      const paths = await reloadTrees(rootPathsRef.current);
+      const opened = paths.find((repo) => pathEquals(repo, path));
+      if (!opened) {
+        throw new Error("The worktree could not be opened. Check the path and reload the branch list.");
+      }
+      selectRepo(opened, "replace");
+    } finally {
+      endWork();
+    }
+  };
+
+  const removeWorktree = async (repo: string, worktree: WorktreeRemoval) => {
+    beginWork("branch");
+    setError(null);
+    try {
+      const notice = await removeWorktreeRequest(repo, worktree);
+      const roots = rootPathsRef.current;
+      const remaining = roots.filter((root) => !pathEquals(root, worktree.path));
+      let feedback = notice;
+      if (remaining.length !== roots.length) {
+        try {
+          await persistRoots(remaining);
+        } catch (caught) {
+          rootPathsRef.current = remaining;
+          setRootPaths(remaining);
+          const settingsError = `Could not save the updated workspace folders. ${messageOf(caught)}`;
+          feedback = feedback ? `${feedback}\n${settingsError}` : settingsError;
+        }
+        await reloadTrees(remaining);
+      }
+      if (feedback) setError(feedback);
+      return feedback;
+    } finally {
+      endWork();
+    }
+  };
+
   const checkoutBranch = async (repo: string, name: string) => {
     const branch = name.trim();
     if (!repo || !branch) {
@@ -2237,6 +2297,8 @@ export function useWorkspace() {
     refresh,
     refreshActive,
     checkoutBranch,
+    openWorktree,
+    removeWorktree,
     createBranch,
     deleteBranch,
     prCounts,

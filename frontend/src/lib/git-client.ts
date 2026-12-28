@@ -48,6 +48,7 @@ import type {
   RepoGraph,
   RepoSearchResult,
   RepoStatus,
+  WorktreeRemoval,
   SecurityCatalogItem,
   SecurityCommand,
   SecurityPlan,
@@ -219,6 +220,10 @@ export function createBranch(repo: string, name: string) {
 
 export function deleteBranch(repo: string, name: string, force: boolean, remote: boolean) {
   return invoke<BranchDeletion>("delete_branch", { repo, name, force, remote });
+}
+
+export function removeWorktree(repo: string, worktree: WorktreeRemoval) {
+  return invoke<string | null>("remove_worktree", { repo, ...worktree });
 }
 
 export function repoGraph(path: string, limit: number) {

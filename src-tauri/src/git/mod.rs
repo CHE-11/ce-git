@@ -18,7 +18,7 @@ mod undo;
 
 pub use branch::{
     BranchDeletion, RepoBranch, checkout_branch, comparison_branches, create_branch, delete_branch,
-    list_branches,
+    list_branches, remove_worktree,
 };
 pub use branch_preview::{
     BranchComparison, BranchPreview, BranchRef, branch_file_diff, branch_preview,

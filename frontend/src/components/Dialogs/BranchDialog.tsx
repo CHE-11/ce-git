@@ -1,10 +1,10 @@
 import { Cloud, GitBranch, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { BranchDeletion, BranchPreview, RepoBranch, RepoStatus } from "../../../../types/git";
+import type { BranchDeletion, BranchPreview, RepoBranch, RepoStatus, WorktreeRemoval } from "../../../../types/git";
 import { BranchPreviewPanel } from "../BranchPreviewPanel";
 import { branchKey } from "../../lib/branch-preview";
 import { listBranches } from "../../lib/git-client";
-import { messageOf } from "../../lib/tree";
+import { messageOf, pathEquals } from "../../lib/tree";
 import { cn } from "../../lib/cn";
 import { Button } from "../Button";
 import { Dialog } from "./Dialog";
@@ -12,13 +12,11 @@ import { Dialog } from "./Dialog";
 const fieldClass =
   "min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-sky-500 disabled:opacity-50";
 
-type Pending = { kind: "checkout"; name: string } | { kind: "create" } | { kind: "delete"; name: string };
+type Pending = { kind: "checkout" | "open-worktree" | "delete" | "remove-worktree"; name: string } | { kind: "create" };
 
-type Deleting = {
-  branch: RepoBranch;
-  step: "confirm" | "force";
-  remote: boolean;
-};
+type Deleting =
+  | { kind: "branch"; branch: RepoBranch; step: "confirm" | "force"; remote: boolean }
+  | { kind: "worktree"; branch: RepoBranch; path: string; includeIgnored: boolean };
 
 type BranchDialogProps = {
   repoPath: string;
@@ -28,6 +26,8 @@ type BranchDialogProps = {
   busy: boolean;
   onClose: () => void;
   onCheckout: (name: string) => Promise<void>;
+  onOpenWorktree: (path: string, branch: string) => Promise<void>;
+  onRemoveWorktree: (worktree: WorktreeRemoval) => Promise<string | null>;
   onCreate: (name: string) => Promise<void>;
   onDelete: (name: string, force: boolean, remote: boolean) => Promise<BranchDeletion>;
 };
@@ -48,10 +48,16 @@ function pendingLabel(pending: Pending) {
   if (pending.kind === "delete") {
     return `Deleting ${pending.name}…`;
   }
+  if (pending.kind === "open-worktree") {
+    return `Opening the worktree for ${pending.name}…`;
+  }
+  if (pending.kind === "remove-worktree") {
+    return `Removing the worktree for ${pending.name}…`;
+  }
   return `Switching to ${pending.name}…`;
 }
 
-export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose, onCheckout, onCreate, onDelete }: BranchDialogProps) {
+export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose, onCheckout, onOpenWorktree, onRemoveWorktree, onCreate, onDelete }: BranchDialogProps) {
   const { dirty, detached } = status ?? {};
   const [selectedKey, setSelectedKey] = useState("");
   const [baseKey, setBaseKey] = useState("");
@@ -125,14 +131,18 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
     onClose();
   };
 
-  const checkout = async (branch: RepoBranch) => {
+  const openBranch = async (branch: RepoBranch) => {
     if (branch.current || locked) {
       return;
     }
     setActionError(null);
-    setPending({ kind: "checkout", name: branch.name });
+    setPending({ kind: branch.worktreePath ? "open-worktree" : "checkout", name: branch.name });
     try {
-      await onCheckout(branch.name);
+      if (branch.worktreePath) {
+        await onOpenWorktree(branch.worktreePath, branch.name);
+      } else {
+        await onCheckout(branch.name);
+      }
       onClose();
     } catch (caught) {
       setActionError(messageOf(caught));
@@ -158,28 +168,39 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
   };
 
   const askDelete = (branch: RepoBranch) => {
-    if (branch.current || locked) {
-      return;
-    }
+    if (locked) return;
     setActionError(null);
-    setDeleting({ branch, step: "confirm", remote: false });
+    if (branch.linkedWorktree && branch.worktreePath) {
+      setSelectedKey(branchKey(branch));
+      setDeleting({ kind: "worktree", branch, path: branch.worktreePath, includeIgnored: false });
+    } else if (!branch.current && !branch.worktreePath) {
+      setDeleting({ kind: "branch", branch, step: "confirm", remote: false });
+    }
   };
 
-  const runDelete = async (force: boolean) => {
+  const runDelete = async () => {
     if (!deleting || locked) {
       return;
     }
-    const { branch, remote } = deleting;
+    const { branch } = deleting;
     setActionError(null);
-    setPending({ kind: "delete", name: branch.name });
+    setPending({ kind: deleting.kind === "worktree" ? "remove-worktree" : "delete", name: branch.name });
     try {
-      const result = await onDelete(branch.name, force, branch.kind === "remote" || remote);
-      if (result.unmerged) {
-        setDeleting({ ...deleting, step: "force" });
+      if (deleting.kind === "worktree") {
+        const notice = await onRemoveWorktree({ branch: branch.name, path: deleting.path, includeIgnored: deleting.includeIgnored });
+        setActionError(notice);
+        if (pathEquals(repoPath, deleting.path)) {
+          onClose();
+          return;
+        }
       } else {
-        setDeleting(null);
-        await loadBranches();
+        const result = await onDelete(branch.name, deleting.step === "force", branch.kind === "remote" || deleting.remote);
+        if (result.unmerged) {
+          setDeleting({ ...deleting, step: "force" });
+          return;
+        }
       }
+      await loadBranches();
     } catch (caught) {
       setActionError(messageOf(caught));
     } finally {
@@ -208,9 +229,9 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
     >
       <section id="branch-sidebar" className="flex min-w-0 flex-col overflow-auto border-b border-zinc-800 p-3 md:border-r md:border-b-0">
         <p id="branch-dialog-copy" className="text-xs leading-5 text-zinc-400">
-          Select a branch to preview commits. Remote branches reflect the last fetch.
+          Select a branch to preview commits or view its worktree changes. Remote branches reflect the last fetch.
         </p>
-        {dirty && <p id="branch-dirty-note" className="mt-1 text-xs text-amber-300">Uncommitted changes stay out of previews and PRs.</p>}
+        {dirty && <p id="branch-dirty-note" className="mt-1 text-xs text-amber-300">Commit comparisons and PRs include committed changes only.</p>}
         {detached ? (
           <p id="branch-dialog-detached" className="mt-2 text-sm text-amber-300">
             HEAD is detached. A new branch keeps this commit and your changes.
@@ -254,6 +275,9 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
                   const collision = branch.kind === "remote" && locals.has(branch.name);
                   const canSwitch = !branch.current && !collision &&
                     (branch.kind === "local" || !locals.has(branch.name.slice(branch.name.indexOf("/") + 1)));
+                  const deleteLabel = branch.linkedWorktree ? `Remove worktree for ${branch.name}`
+                    : branch.kind === "remote" ? `Delete ${branch.name} from the remote` : `Delete ${branch.name}`;
+                  const deleteId = `${id}-${branch.linkedWorktree ? "remove-worktree" : "delete"}`;
                   return (
                     <li
                       id={`${id}-item`}
@@ -279,26 +303,26 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
                         <Button
                           id={`${id}-switch`}
                           size="xs"
-                          aria-label={`Switch to ${branch.name}`}
-                          title={`Switch to ${branch.name}. Uncommitted changes come along when they fit.`}
+                          aria-label={branch.worktreePath ? `Open worktree for ${branch.name}` : `Switch to ${branch.name}`}
+                          title={branch.worktreePath ?? `Switch to ${branch.name}. Uncommitted changes come along when they fit.`}
                           disabled={locked}
-                          onClick={() => void checkout(branch)}
+                          onClick={() => void openBranch(branch)}
                         >
-                          Switch
+                          {branch.worktreePath ? "Open worktree" : "Switch"}
                         </Button>
                       )}
-                      {!branch.current && !collision && (
+                      {(branch.linkedWorktree || (!branch.current && !branch.worktreePath && !collision)) && (
                         <Button
-                          id={`${id}-delete`}
+                          id={deleteId}
                           size="xs"
                           variant="ghost"
                           className={cn("shrink-0 text-zinc-500 hover:text-red-400", marked && "text-red-400")}
                           disabled={locked}
-                          title={branch.kind === "remote" ? `Delete ${branch.name} from the remote` : `Delete ${branch.name}`}
-                          aria-label={branch.kind === "remote" ? `Delete ${branch.name} from the remote` : `Delete ${branch.name}`}
+                          title={deleteLabel}
+                          aria-label={deleteLabel}
                           onClick={() => askDelete(branch)}
                         >
-                          <Trash2 id={`${id}-delete-icon`} className="size-3.5" />
+                          <Trash2 id={`${deleteId}-icon`} className="size-3.5" />
                         </Button>
                       )}
                     </li>
@@ -310,14 +334,28 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
         )}
         {deleting ? (
           <div id="branch-delete-panel" className="mt-3 rounded-md border border-red-900/60 bg-red-950/20 p-3">
-            <p id="branch-delete-copy" className="text-sm text-zinc-200">
-              {deleting.branch.kind === "remote"
+            <p id="branch-delete-copy" className="text-sm wrap-anywhere text-zinc-200">
+              {deleting.kind === "worktree"
+                ? `Remove the checkout at ${deleting.path}? This keeps ${deleting.branch.name} and its commits.`
+                : deleting.branch.kind === "remote"
                 ? `Delete ${deleting.branch.name} from the remote? This affects everyone using it.`
                 : deleting.step === "force"
                   ? `${deleting.branch.name} has commits that aren't merged. Force delete loses them unless they are pushed elsewhere.`
                   : `Delete branch ${deleting.branch.name}?`}
             </p>
-            {deleting.branch.kind === "local" && deleting.branch.upstream ? (
+            {deleting.kind === "worktree" ? (
+              <label id="branch-remove-worktree-ignored-label" htmlFor="branch-remove-worktree-ignored" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
+                <input
+                  id="branch-remove-worktree-ignored"
+                  type="checkbox"
+                  checked={deleting.includeIgnored}
+                  disabled={locked}
+                  onChange={(event) => setDeleting({ ...deleting, includeIgnored: event.target.checked })}
+                  className="accent-red-500"
+                />
+                Also remove ignored files
+              </label>
+            ) : deleting.branch.kind === "local" && deleting.branch.upstream ? (
               <label id="branch-delete-remote-label" htmlFor="branch-delete-remote" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
                 <input
                   id="branch-delete-remote"
@@ -341,10 +379,10 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
                 variant="destructive"
                 size="sm"
                 disabled={locked}
-                onClick={() => void runDelete(deleting.step === "force")}
+                onClick={() => void runDelete()}
               >
                 <span id="branch-delete-confirm-label">
-                  {deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
+                  {deleting.kind === "worktree" ? "Remove worktree" : deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
                 </span>
               </Button>
             </div>
@@ -356,7 +394,7 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
           </p>
         ) : null}
         {shownError ? (
-          <p id="branch-dialog-error" className="mt-3 text-sm text-red-400">
+          <p id="branch-dialog-error" className="mt-3 text-sm wrap-anywhere text-red-400">
             {shownError}
           </p>
         ) : null}

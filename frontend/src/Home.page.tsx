@@ -833,6 +833,8 @@ export function HomePage() {
           busy={busy}
           onClose={() => setBranchRepo(null)}
           onCheckout={(name) => workspace.checkoutBranch(branchRepo, name)}
+          onOpenWorktree={workspace.openWorktree}
+          onRemoveWorktree={(worktree) => workspace.removeWorktree(branchRepo, worktree)}
           onCreate={(name) => workspace.createBranch(branchRepo, name)}
           onDelete={(name, force, remote) => workspace.deleteBranch(branchRepo, name, force, remote)}
         />

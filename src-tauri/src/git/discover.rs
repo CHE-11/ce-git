@@ -44,13 +44,19 @@ pub fn discover(root: &Path) -> Result<TreeNode, String> {
 
     // The calling thread is one worker. The rest of the pool is extra slots.
     let slots = AtomicUsize::new(walk_parallelism().saturating_sub(1));
-    Ok(walk(root, &slots).unwrap_or_else(|| TreeNode {
+    let mut node = walk(root, &slots).unwrap_or_else(|| TreeNode {
         name: dir_name(root),
         path: root.to_string_lossy().into_owned(),
         kind: NodeKind::Folder,
         has_github_workflows: false,
         children: Vec::new(),
-    }))
+    });
+    // An explicitly opened worktree is its own workspace root.
+    if node.kind == NodeKind::Folder && is_repository(root) {
+        node.kind = NodeKind::Repo;
+        node.has_github_workflows = has_github_workflows(root);
+    }
+    Ok(node)
 }
 
 fn walk_parallelism() -> usize {
@@ -61,7 +67,21 @@ fn walk_parallelism() -> usize {
 }
 
 pub(crate) fn is_repository(dir: &Path) -> bool {
-    dir.join(".git").is_dir()
+    repo_git_dir(dir).is_some()
+}
+
+pub(super) fn repo_git_dir(repo: &Path) -> Option<PathBuf> {
+    let dot_git = repo.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    let text = fs::read_to_string(dot_git).ok()?;
+    let target = text.trim_end_matches(['\r', '\n']).strip_prefix("gitdir: ")?;
+    if target.is_empty() {
+        return None;
+    }
+    let git_dir = repo.join(target);
+    git_dir.join("commondir").is_file().then_some(git_dir)
 }
 
 pub(crate) fn has_github_workflows(dir: &Path) -> bool {
@@ -90,7 +110,7 @@ fn scan_dir(dir: &Path) -> DirScan {
         Ok(entries) => entries,
         Err(_) => {
             return DirScan {
-                is_repo: is_repository(dir),
+                is_repo: dir.join(".git").is_dir(),
                 children: Vec::new(),
             };
         }
@@ -106,7 +126,7 @@ fn scan_dir(dir: &Path) -> DirScan {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if name == ".git" {
-            // A directory named .git is a repo. A .git file (worktree or submodule) is not.
+            // Only scan regular repositories. Linked worktrees are opened explicitly.
             // A symlink still counts when it points at a directory, matching Path::is_dir.
             if file_type.is_dir() || (file_type.is_symlink() && entry.path().is_dir()) {
                 is_repo = true;

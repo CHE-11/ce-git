@@ -296,16 +296,11 @@ pub fn ahead_behind(path: &Path) -> (u32, u32) {
 }
 
 pub fn local_default_branch(path: &Path) -> Option<String> {
-    let git_dir = repo_git_dir(path)?;
+    let git_dir = common_git_dir(path)?;
     if let Some(name) = origin_head_from_disk(&git_dir) {
         return Some(name);
     }
     first_existing_branch_on_disk(&git_dir, &["main", "master"])
-}
-
-fn repo_git_dir(repo: &Path) -> Option<PathBuf> {
-    let dot_git = repo.join(".git");
-    dot_git.is_dir().then_some(dot_git)
 }
 
 /// True when `hooks/pre-push` refuses the push and says the repository is local-only.
@@ -444,7 +439,7 @@ fn failing_exit(line: &str) -> bool {
 }
 
 fn origin_url_from_disk(repo: &Path) -> Option<String> {
-    let git_dir = repo_git_dir(repo)?;
+    let git_dir = common_git_dir(repo)?;
     let config = fs::read_to_string(git_dir.join("config")).ok()?;
     parse_origin_url(&config)
 }
@@ -569,24 +564,7 @@ fn named_branch(scan: &ScanStatus) -> bool {
 
 /// The git directory that holds `refs/heads`. Follows a `.git` file and a worktree `commondir`.
 fn common_git_dir(repo: &Path) -> Option<PathBuf> {
-    let dot_git = repo.join(".git");
-    let git_dir = if dot_git.is_dir() {
-        dot_git
-    } else if dot_git.is_file() {
-        let text = fs::read_to_string(&dot_git).ok()?;
-        let raw = text.trim().strip_prefix("gitdir:")?.trim();
-        if raw.is_empty() {
-            return None;
-        }
-        let linked = PathBuf::from(raw);
-        if linked.is_absolute() {
-            linked
-        } else {
-            repo.join(linked)
-        }
-    } else {
-        return None;
-    };
+    let git_dir = super::discover::repo_git_dir(repo)?;
     let common_file = git_dir.join("commondir");
     if !common_file.is_file() {
         return Some(git_dir);

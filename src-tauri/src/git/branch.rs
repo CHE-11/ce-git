@@ -22,6 +22,8 @@ pub struct RepoBranch {
     pub current: bool,
     /// Short upstream of a local branch, such as `origin/main`.
     pub upstream: Option<String>,
+    pub worktree_path: Option<String>,
+    pub linked_worktree: bool,
 }
 
 /// Local branches, plus remote-tracking branches that have no local branch of the same name.
@@ -42,7 +44,7 @@ pub fn comparison_branches(repo: &Path) -> Result<Vec<RepoBranch>, String> {
             "-c",
             "core.quotepath=false",
             "for-each-ref",
-            "--format=%(refname)%09%(upstream:short)",
+            "--format=%(refname)%00%(upstream:short)%00%(worktreepath)",
             "refs/heads",
             "refs/remotes",
         ],
@@ -103,6 +105,95 @@ pub fn create_branch(repo: &Path, name: &str) -> Result<(), String> {
         .map_err(friendly_git_error)
 }
 
+/// Remove the selected checkout from its primary repository, leaving the branch ref intact.
+pub fn remove_worktree(
+    repo: &Path,
+    branch: &str,
+    path: &str,
+    include_ignored: bool,
+) -> Result<Option<String>, String> {
+    ensure_repo(repo)?;
+    let branch_ref = format!("branch refs/heads/{}", clean_branch_name(branch)?);
+    let listing = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    let mut records = listing.split("\0\0");
+    let primary = records
+        .next()
+        .and_then(|entry| entry.split('\0').next()?.strip_prefix("worktree "))
+        .ok_or("Git did not report the primary checkout.")?;
+    let matches_checkout = records.any(|record| {
+        let mut fields = record.split('\0');
+        let worktree = fields
+            .next()
+            .and_then(|field| field.strip_prefix("worktree "));
+        worktree == Some(path) && fields.any(|field| field == branch_ref)
+    });
+    if !matches_checkout || !is_linked_worktree(path) {
+        return Err(
+            "The selected branch and linked worktree no longer match. Reload Branches and try again."
+                .into(),
+        );
+    }
+
+    let target = Path::new(path);
+    ensure_branch_idle(target)?;
+    if !include_ignored {
+        let status = git(
+            target,
+            &[
+                "--no-optional-locks",
+                "-c",
+                "core.longpaths=true",
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=normal",
+                "--ignored",
+            ],
+        )?;
+        if status.lines().any(|line| line.starts_with("!! ")) {
+            return Err(
+                "This worktree contains ignored files. Move out the ones you want to keep, then select Also remove ignored files to delete the rest.".into(),
+            );
+        }
+    }
+
+    let primary = Path::new(primary);
+    let result = git(
+        primary,
+        &[
+            "-c",
+            "core.longpaths=true",
+            "worktree",
+            "remove",
+            "--",
+            path,
+        ],
+    );
+    let Err(error) = result else {
+        return Ok(None);
+    };
+    let error = error.replacen("git -c failed:", "git worktree remove failed:", 1);
+
+    // Git may unregister a worktree even if deleting its directory fails.
+    let still_registered = git(primary, &["worktree", "list", "--porcelain", "-z"])
+        .map(|remaining| {
+            remaining
+                .split('\0')
+                .any(|field| field.strip_prefix("worktree ") == Some(path))
+        })
+        .unwrap_or(true);
+    if still_registered {
+        return Err(error);
+    }
+    Ok(Some(format!(
+        "Git removed the worktree registration but reported a cleanup error. {error}"
+    )))
+}
+
+fn is_linked_worktree(path: &str) -> bool {
+    let path = Path::new(path);
+    path.join(".git").is_file() && super::discover::repo_git_dir(path).is_some()
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchDeletion {
@@ -148,6 +239,16 @@ fn delete_local(
         return Err("Switch to another branch before deleting this one.".into());
     }
     let refname = format!("refs/heads/{name}");
+    let worktree = git(
+        repo,
+        &["for-each-ref", "--format=%(worktreepath)", &refname],
+    )?;
+    if !worktree.trim_end_matches(['\r', '\n']).is_empty() {
+        return Err(
+            "The branch is checked out in a worktree. Remove the worktree before deleting the branch."
+                .into(),
+        );
+    }
     let upstream = branch_upstream(repo, &refname)?;
     if !force && !is_merged(repo, &refname, upstream.as_ref()) {
         return Ok(BranchDeletion {
@@ -238,13 +339,11 @@ fn push_delete(repo: &Path, remote: &str, branch: &str) -> Result<(), String> {
 }
 
 fn parse_ref_line(line: &str) -> Option<RepoBranch> {
-    let line = line.trim();
-    if line.is_empty() {
-        return None;
-    }
-    let (refname, upstream) = line.split_once('\t').unwrap_or((line, ""));
-    let upstream = upstream.trim();
-    if let Some(name) = refname.trim().strip_prefix("refs/heads/") {
+    let mut fields = line.splitn(3, '\0');
+    let refname = fields.next()?;
+    let upstream = fields.next()?;
+    let worktree_path = fields.next()?;
+    if let Some(name) = refname.strip_prefix("refs/heads/") {
         if name.is_empty() {
             return None;
         }
@@ -252,19 +351,19 @@ fn parse_ref_line(line: &str) -> Option<RepoBranch> {
             name: name.to_string(),
             kind: BranchKind::Local,
             current: false,
-            upstream: if upstream.is_empty() {
-                None
-            } else {
-                Some(upstream.to_string())
-            },
+            upstream: (!upstream.is_empty()).then(|| upstream.to_string()),
+            worktree_path: (!worktree_path.is_empty()).then(|| worktree_path.to_string()),
+            linked_worktree: !worktree_path.is_empty() && is_linked_worktree(worktree_path),
         });
     }
-    let name = remote_branch_name(refname.trim())?;
+    let name = remote_branch_name(refname)?;
     Some(RepoBranch {
         name,
         kind: BranchKind::Remote,
         current: false,
         upstream: None,
+        worktree_path: None,
+        linked_worktree: false,
     })
 }
 
@@ -315,6 +414,8 @@ fn mark_current(repo: &Path, branches: &mut Vec<RepoBranch>) -> Result<(), Strin
         kind: BranchKind::Local,
         current: true,
         upstream: None,
+        worktree_path: None,
+        linked_worktree: false,
     });
     Ok(())
 }
@@ -392,7 +493,7 @@ fn ensure_branch_idle(repo: &Path) -> Result<(), String> {
         || git_path_exists(repo, "rebase-apply");
     if busy {
         Err(
-            "Finish or abort the merge, rebase, cherry-pick, or revert before switching branches."
+            "Finish or abort the merge, rebase, cherry-pick, or revert in this checkout first."
                 .into(),
         )
     } else {
@@ -476,6 +577,7 @@ mod tests {
     use super::super::status::current_branch;
     use super::{
         BranchKind, checkout_branch, create_branch, delete_branch, list_branches, ref_exists,
+        remove_worktree,
     };
 
     fn scratch(name: &str) -> PathBuf {
@@ -513,6 +615,184 @@ mod tests {
         fs::write(repo.join(name), contents).unwrap();
         run_git(repo, &["add", name]);
         run_git(repo, &["commit", "-m", message]);
+    }
+
+    #[test]
+    fn linked_worktree_branch_exposes_its_own_changes() {
+        use crate::git::{discover, file_diff, repo_diff, status_of};
+
+        let root = scratch("branch-linked-worktree");
+        let repo = root.join("repo");
+        let linked = root.join("linked worktree");
+        init_repo(&repo);
+        commit_file(&repo, "README.md", "initial\n", "initial");
+        run_git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/example/repo.git",
+            ],
+        );
+        run_git(
+            &repo,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        fs::write(linked.join("README.md"), "edited in the worktree\n").unwrap();
+        fs::write(linked.join("new.txt"), "untracked content\n").unwrap();
+
+        let branches = list_branches(&repo).unwrap();
+        let topic = branches
+            .iter()
+            .find(|branch| branch.name == "topic")
+            .unwrap();
+        assert!(!topic.current);
+        assert!(topic.linked_worktree);
+        assert!(
+            !branches
+                .iter()
+                .find(|branch| branch.current)
+                .unwrap()
+                .linked_worktree
+        );
+        let listed = Path::new(topic.worktree_path.as_deref().unwrap());
+        assert_eq!(
+            listed.canonicalize().unwrap(),
+            linked.canonicalize().unwrap()
+        );
+        assert_eq!(
+            discover(listed).unwrap().kind,
+            crate::git::discover::NodeKind::Repo
+        );
+        let status = status_of(listed);
+        assert_eq!(status.branch, "topic");
+        assert_eq!(status.default_branch.as_deref(), Some("main"));
+        assert_eq!(status.github, Some(true));
+        assert!(repo_diff(&repo).unwrap().files.is_empty());
+        let diff = repo_diff(listed).unwrap();
+        assert_eq!(diff.files.len(), 2);
+        for (name, text) in [
+            ("README.md", "+edited in the worktree"),
+            ("new.txt", "untracked content"),
+        ] {
+            let file = diff.files.iter().find(|file| file.path == name).unwrap();
+            assert!(file_diff(listed, file).unwrap().patch.contains(text));
+        }
+        assert!(
+            delete_branch(&repo, "topic", true, false)
+                .unwrap_err()
+                .contains("worktree")
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn remove_worktree_protects_local_files_and_keeps_commits() {
+        let root = scratch("branch-worktree-remove");
+        let repo = root.join("repo");
+        let linked = root.join("linked worktree");
+        init_repo(&repo);
+        commit_file(&repo, ".gitignore", "cache/\n", "ignore build cache");
+        run_git(
+            &repo,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        commit_file(&linked, "committed.txt", "keep\n", "worktree commit");
+        let tip = git(&linked, &["rev-parse", "HEAD"]).unwrap();
+        let branches = list_branches(&repo).unwrap();
+        let checkout_path = |name| {
+            branches
+                .iter()
+                .find(|branch| branch.name == name)
+                .unwrap()
+                .worktree_path
+                .as_deref()
+                .unwrap()
+        };
+        let path = checkout_path("topic");
+
+        assert!(remove_worktree(&repo, "main", checkout_path("main"), true).is_err());
+        assert!(remove_worktree(&repo, "main", path, true).is_err());
+        fs::create_dir(linked.join("cache")).unwrap();
+        fs::write(linked.join("cache/data"), "ignored").unwrap();
+        assert!(
+            remove_worktree(&repo, "topic", path, false)
+                .unwrap_err()
+                .contains("ignored files")
+        );
+        assert!(linked.join("cache/data").is_file());
+
+        fs::write(linked.join("untracked.txt"), "keep this file").unwrap();
+        assert!(remove_worktree(&repo, "topic", path, true).is_err());
+        assert!(linked.join("untracked.txt").is_file());
+        fs::remove_file(linked.join("untracked.txt")).unwrap();
+
+        run_git(&repo, &["worktree", "lock", path]);
+        assert!(
+            remove_worktree(&repo, "topic", path, true)
+                .unwrap_err()
+                .contains("locked")
+        );
+        run_git(&repo, &["worktree", "unlock", path]);
+        // Starting from the worktree itself must also work, including on Windows.
+        assert_eq!(remove_worktree(&linked, "topic", path, true).unwrap(), None);
+        assert!(!linked.exists());
+        assert_eq!(git(&repo, &["rev-parse", "refs/heads/topic"]).unwrap(), tip);
+        assert!(
+            !git(&repo, &["worktree", "list", "--porcelain"])
+                .unwrap()
+                .contains(path)
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remove_worktree_reports_when_an_open_file_leaves_the_directory_behind() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = scratch("branch-worktree-open-file");
+        let repo = root.join("repo");
+        let linked = root.join("linked worktree");
+        init_repo(&repo);
+        commit_file(&repo, ".gitignore", "cache\n", "ignore cache");
+        run_git(
+            &repo,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        let path = list_branches(&repo)
+            .unwrap()
+            .into_iter()
+            .find(|branch| branch.name == "topic")
+            .unwrap()
+            .worktree_path
+            .unwrap();
+        let locked_file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(linked.join("cache"))
+            .unwrap();
+
+        let result = remove_worktree(&repo, "topic", &path, true);
+        assert!(linked.exists());
+        let listing = git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
+        if listing.contains(&path) {
+            assert!(result.is_err());
+        } else {
+            assert!(
+                result
+                    .unwrap()
+                    .unwrap()
+                    .contains("removed the worktree registration")
+            );
+        }
+
+        drop(locked_file);
+        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

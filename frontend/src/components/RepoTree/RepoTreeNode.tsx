@@ -1,6 +1,6 @@
 import type { SelectMode } from "../../lib/use-workspace";
 import { ChevronDown, ChevronRight, GitPullRequest } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
+import { dragFolders } from "../../lib/git-client";
 import type { CSSProperties, MouseEvent, ReactNode } from "react";
 import type { PullRequestCounts, RepoStatus, TreeNode } from "../../../../types/git";
 import { domId, isUnpublished, repoMatchesFilter, type RepoTreeFilter } from "../../lib/tree";
@@ -130,8 +130,9 @@ export function RepoTreeNode({
         onDragStart={(event) => {
           event.preventDefault();
           if ((event.target as HTMLElement).closest("button")) return;
-          void invoke("drag_folder", { path: node.path }).catch((error) => {
-            console.error("Could not drag folder:", error);
+          const paths = isRepo && active ? [...selected] : [node.path];
+          void dragFolders({ paths }).catch((error) => {
+            console.error("Could not drag folders:", error);
           });
         }}
         onClick={onRowClick}

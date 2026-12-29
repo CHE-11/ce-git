@@ -8,6 +8,8 @@ export interface TreeNode {
   children: TreeNode[];
 }
 
+export type DragFoldersRequest = { paths: string[] };
+
 export type DirKind = "file" | "folder";
 
 export interface DirEntry {

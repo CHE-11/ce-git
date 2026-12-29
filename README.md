@@ -1,73 +1,87 @@
+# ce-git
+
+I built ce-git because I keep dozens of Git repositories in one folder. Some sit side by side. Others live inside another repo. When I sit down to work, I want to see what changed and pull updates across the whole folder without opening each repo in turn.
+
+ce-git is a desktop Git client that shows those repos in the same folder tree you already use. You can review a single diff, pull updates for a group of repos, or draft a separate commit message for each project you changed.
 
 https://github.com/user-attachments/assets/66df062a-c5a1-4f08-8279-45aeaec771b4
 
-# One folder, a lot of repos
+## Project goals
 
-GitHub Desktop is a fine client when you live in one repository. It gets awkward when your work is a single directory that contains dozens of them. Some of those folders are repos. Some are just folders. A few of the repos contain other repos. The useful picture is a tree, and the useful action is updating all of them without opening each one.
+- Find repos automatically by scanning folders and their subfolders.
+- Make it easy to spot changes across many repos at a glance.
+- Explain Git actions in plain language so you know what will happen before you click.
+- Draft commit messages in bulk with AI using your own system prompts.
 
-ce-git is a small desktop app for that folder.
+*The rest of this README was generated with AI.*
 
-## The tree
+## Open a workspace
 
-You pick a root directory. ce-git walks it and lists every git repository it finds, including repositories nested inside other repositories. Plain folders stay in the tree only when they contain a repo, so the view is the shape of the folder you already have, with the noise left out.
+Choose **Open folder** and pick the directory that holds your projects. Use **Add folder** to bring another directory into the same workspace. ce-git periodically rescans the folders and refreshes each repo’s status. Choose **Refresh repositories** to check immediately.
 
-Each repo shows its branch, whether the working tree is dirty, and how many commits it is ahead of or behind its upstream. Select one to see the changed files and the diff. Shift-click and Ctrl-click select several when the next action should apply to a group.
+The tree shows each repo’s current branch, uncommitted changes, and how many commits it’s ahead of or behind the branch it tracks. Select a repo to review changed files and diffs, browse the commit graph, compare branches, or manage stashes.
 
-Directories that are not source, such as `node_modules`, `target`, and `dist`, are skipped. The scan still continues through a repository's other children, which is how nested repos show up instead of disappearing under their parent.
+ce-git skips common dependency and build folders such as `node_modules`, `target`, and `dist`. To hide more folders, open **Ignore settings**. Each line is a case-insensitive regular expression matched against folder names and full paths. For example, `^archive$` hides folders named `archive` and everything inside them.
 
-## Pull the default branch everywhere
+## Pull and push across repos
 
-The action I wanted most was one pull for the whole tree. **Pull all** fast-forwards each repo's default branch from `origin`. That branch is whatever `origin/HEAD` points at, then `main`, then `master`.
+Use **Pull All** or **Push All** for the whole workspace. For a smaller group, Ctrl-click (Command-click on macOS) to select individual repos or Shift-click to select a range. Then choose **Pull selected repositories** or **Push selected repositories**. Check **Activity** for progress, skipped repos, and errors.
 
-A dirty working tree is skipped. Local edits stay where they are. If you are checked out on a feature branch, ce-git still fast-forwards local `main` or `master` and leaves you on the branch you were on. If you are already on the default branch and the tree is clean, it pulls with `--ff-only`. A history that is not a fast-forward is reported and left alone. One repo failing does not stop the rest. The activity log lists what updated, what was skipped, and what failed.
+### Pull
 
-**Pull selected** does the same thing for the repos you have checked.
+ce-git fetches each repo’s default branch from `origin`. If the local default branch is simply behind, ce-git moves it forward without creating a merge commit. It can do this while you stay on a feature branch.
 
-## Push what is ahead
+If the checked-out branch and the remote default branch both have new commits, ce-git merges the incoming commits into **the checked-out branch**. This can include a feature branch. When local edits overlap incoming changes, ce-git temporarily stashes those edits and tries to restore them after the update. If a merge conflicts, you can open your editor to resolve it and finish the merge, or abort it.
 
-**Push all** asks first, then pushes every repo that is ahead of its upstream. Repos with nothing to push are skipped. A repo without an upstream is pushed with `git push -u origin HEAD`. **Push selected** is the same operation on the current selection.
+### Push
 
-ce-git shells out to the `git` already on your PATH. Push and pull use your SSH keys and Git Credential Manager. It does not keep a second copy of your credentials.
+ce-git pushes commits from the current branch to GitHub, including GitHub gists. If the branch has no upstream, ce-git sets one with `git push -u origin HEAD`. It skips local-only repos, repos with a non-GitHub `origin`, and branches with nothing to push.
 
-## Commit with a message you can edit
+**Pushing can publish a new repo.** If a repo has commits but no `origin`, ce-git can create a private GitHub repository and push to it when the GitHub CLI is signed in. Check the selection before pushing, even if you’ve never set up a remote.
 
-Open a repo, review the diff, and commit from the box at the bottom. **Generate with AI** reads the diff and drafts a conventional commit message. Nothing is committed until you press Commit.
+## Review and commit changes
 
-Select several dirty repos and **AI commit** drafts a message for each one in a review list. You can edit any line, uncheck a repo, and then commit the ones you keep.
+Select a repo, review its diff, and write a commit message. **A commit includes all changes in that repo.** ce-git runs `git add -A` before committing, so it also stages deletions and new files that Git doesn’t ignore.
 
-Open **AI settings** to save an OpenAI key, pick a model, and choose how much the model thinks. After the key is saved, ce-git loads the 10 newest text and multimodal models from your OpenAI account. Each model shows a price tier from `$` to `$$$$`. Thinking can be none, minimal, low, medium, high, extra high, or max. The key is stored in the operating system's credential manager and is not shown again. Model and thinking preferences stay in the app's local settings. An `OPENAI_API_KEY` environment variable is used only when no key is saved.
+### Optional AI commit messages
 
-## Github CLI
-If you want to publish to Github, you can use the Github CLI.
+In **AI settings**, enter an OpenAI API key, choose a model and reasoning level, and customize up to three system prompts. ce-git stores the key in your operating system’s credential manager.
 
-To install the Github CLI, please refer to the [Github CLI Installation documentation](https://github.com/cli/cli#installation).
+Generating a message sends the repo name and change details to OpenAI. Those details can include diffs and the contents of untracked files. Review what changed before generating a draft.
 
-To autenticate with Github, you can use the Github CLI by running `gh auth login` and following the prompts.
+Choose **AI Commits** and pick a prompt to draft a message for each repo with changes. Select a group first to limit drafts to those repos. Edit any message and uncheck repos you want to leave out. You can save the drafts for later, commit them, or commit and push in one step.
 
-## Run it
+## Git and GitHub setup
 
-To install dependencies, run `pnpm install` in the project root.
-To run in development mode, run `pnpm dev` in the project root.
-To build the Windows exe, run `pnpm build:exe` in the project root.
-To build the macOS app, run `pnpm build:app` in the project root.
-To build the Linux app, run `pnpm build:linux` in the project root.
+ce-git uses the `git` executable on your `PATH` and your existing Git authentication setup. To publish repositories, install the [GitHub CLI](https://github.com/cli/cli#installation) and run `gh auth login` in a terminal.
 
-## MCP
+You can also clone repositories and gists, create pull requests, review their changes, and merge them from ce-git.
 
-The debug build can show Cursor or VS Code what is on screen: the workspace, the visible elements, and recent console errors. It is read-only. It does not click, commit, or push. Start the app with `pnpm tauri dev` (the **Run Dev** task). `pnpm dev` only starts the web page, and that page is not the app.
+## Run from source
 
-`pnpm install` in the project root also installs the small server in `mcp/`.
+Install Git, Node.js, pnpm, Rust, and the [Tauri 2 prerequisites for your platform](https://v2.tauri.app/start/prerequisites/). Run these commands from the project root.
 
-### Cursor
+```sh
+pnpm install
+pnpm tauri dev
+```
 
-This repo includes [`.cursor/mcp.json`](.cursor/mcp.json), which registers a server named `ce-git`.
+`pnpm tauri dev` starts the frontend and opens the native desktop window. `pnpm dev` starts only Vite. The app needs the Tauri window to access Git and the filesystem.
 
-Open **Cursor Settings**, go to **MCP**, and enable **ce-git**. If the server is not listed, reload the window. It stays disconnected until the debug app is running.
+### Platform builds
 
-### VS Code
+Run each command on its target operating system.
 
-VS Code reads [`.vscode/mcp.json`](.vscode/mcp.json) instead. This repo includes that file, with the same `ce-git` server.
+| Platform | Command | Output |
+| --- | --- | --- |
+| Windows x64 | `pnpm build:exe` | NSIS installer and updater signature |
+| macOS on Apple Silicon | `pnpm build:app` | Standalone executable |
+| Linux x64 or ARM64 | `pnpm build:linux` | AppImage and updater signature |
 
-Open the Command Palette and run **MCP: List Servers**, then start **ce-git**. You can also open `.vscode/mcp.json` and start it from the control above the server entry. In chat, turn the server on in the tools list if it is off.
+The Windows and Linux scripts require the project’s updater signing key.
 
+### Debugging with MCP
 
+The debug build exposes a read-only view of the workspace, visible controls, and console warnings and errors. Configure a trusted local MCP client to launch `node` with the absolute path to [`mcp/dev-server.mjs`](mcp/dev-server.mjs) over stdio. With the desktop app running, call `app_status` to check the connection.
+
+See the [MCP setup guide](mcp/MCP.md#connect) for a configuration example and the available tools.

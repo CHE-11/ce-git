@@ -17,6 +17,7 @@ import type {
   DirEntry,
   DirSearch,
   DirtyChoice,
+  DragFoldersRequest,
   ChangeTextSearch,
   FileChange,
   FilePatch,
@@ -180,6 +181,10 @@ export function listOpenAiModels(key: string, include = "") {
 
 export function discoverRepos(root: string) {
   return invoke<TreeNode>("discover_repos", { root });
+}
+
+export function dragFolders(request: DragFoldersRequest) {
+  return invoke<void>("drag_folders", request);
 }
 
 export function repoStatuses(paths: string[], fetchRemote = false) {

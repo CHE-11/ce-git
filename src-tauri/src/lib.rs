@@ -540,14 +540,17 @@ fn custom_open_in(app: &tauri::AppHandle, editor: &str) -> Result<Option<String>
 }
 
 #[tauri::command]
-async fn drag_folder(
+async fn drag_folders(
     app: tauri::AppHandle,
     window: tauri::Window,
-    path: String,
+    paths: Vec<PathBuf>,
 ) -> Result<(), String> {
-    let folder = std::path::PathBuf::from(path);
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err("The folder must be an existing absolute path".into());
+    if paths.is_empty()
+        || paths
+            .iter()
+            .any(|path| !path.is_absolute() || !path.is_dir())
+    {
+        return Err("Drag requires one or more existing absolute folder paths".into());
     }
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -558,7 +561,7 @@ async fn drag_folder(
         let result = raw_window.map_err(|e| e.to_string()).and_then(|window| {
             drag::start_drag(
                 &window,
-                drag::DragItem::Files(vec![folder]),
+                drag::DragItem::Files(paths),
                 drag::Image::Raw(include_bytes!("../icons/icon.png").to_vec()),
                 |_, _| {},
                 drag::Options {
@@ -1135,7 +1138,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            drag_folder,
+            drag_folders,
             git_available,
             git_settings,
             save_git_settings,

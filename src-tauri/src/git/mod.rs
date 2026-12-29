@@ -1,3 +1,4 @@
+pub(crate) mod auth;
 mod branch;
 mod branch_preview;
 mod changes;
@@ -86,7 +87,7 @@ pub use diff::{
 pub use discover::{TreeNode, discover};
 pub use github::{GithubGists, GithubRepos};
 pub(crate) use github::{
-    clone_url_for_account, fetch_github_gists, fetch_github_repos, forget_cached_auth,
+    clone_url_for_account, fetch_github_gists, fetch_github_repos,
     prepare_github_repos, publish_gist,
 };
 pub use graph::{RepoGraph, repo_graph};
@@ -102,10 +103,7 @@ pub use pull_request::{
     set_pull_request_draft, update_pull_request,
 };
 pub use search::{RepoSearchResult, search_repos};
-pub use settings::{
-    GitSettings, git_cancel_sign_in, git_sign_in, git_sign_out, read_git_settings,
-    save_git_settings,
-};
+pub use settings::{GitSettings, read_git_settings, save_git_settings};
 pub use stash::{
     BulkStashResult, StashEntry, StashFile, StashFileView, StashPatch, apply_stash,
     drop_all_stashes, drop_stash, keep_stash_file, list_stashes, restore_all_stashes, show_stash,

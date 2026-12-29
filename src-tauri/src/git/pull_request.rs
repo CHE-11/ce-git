@@ -243,7 +243,7 @@ async fn repo_context(path: &str) -> Result<RepoContext, String> {
     let path = PathBuf::from(path);
     blocking(move || {
         let remote = repo_remote(&path)?;
-        let session = github_session(remote.user.as_deref().unwrap_or(""))?;
+        let session = github_session()?;
         Ok(RepoContext {
             path,
             remote,
@@ -1428,26 +1428,15 @@ pub async fn pull_request_counts(paths: Vec<String>) -> Vec<PullRequestCounts> {
     .await
     .unwrap_or_default();
 
-    let mut groups: HashMap<String, Vec<CountTarget>> = HashMap::new();
-    for target in targets {
-        let account = target
-            .remote
-            .user
-            .clone()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        groups.entry(account).or_default().push(target);
+    if targets.is_empty() {
+        return Vec::new();
     }
-
+    let Ok(Ok(session)) = blocking(github_session).await else {
+        return Vec::new();
+    };
     let mut counts = Vec::new();
-    for (account, targets) in groups {
-        let session = match blocking(move || github_session(&account)).await {
-            Ok(Ok(session)) => session,
-            _ => continue,
-        };
-        for chunk in targets.chunks(COUNT_CHUNK) {
-            counts.extend(count_chunk(&session, chunk).await);
-        }
+    for chunk in targets.chunks(COUNT_CHUNK) {
+        counts.extend(count_chunk(&session, chunk).await);
     }
     counts
 }

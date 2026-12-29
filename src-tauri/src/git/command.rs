@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output, Stdio};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
@@ -24,8 +24,14 @@ impl GitOutput {
     }
 }
 
-fn prepare(dir: &Path, args: &[&str], interactive: bool) -> Command {
+fn prepare(dir: &Path, args: &[&str]) -> Result<Command, String> {
     let mut command = Command::new("git");
+    if matches!(
+        args.first().copied(),
+        Some("clone" | "fetch" | "push" | "pull" | "ls-remote")
+    ) {
+        super::auth::configure_git(&mut command)?;
+    }
     command
         .args(args)
         .current_dir(dir)
@@ -33,17 +39,14 @@ fn prepare(dir: &Path, args: &[&str], interactive: bool) -> Command {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    // Interactive sign-in has to be able to open the Git Credential Manager window.
-    if !interactive {
-        command.env("GIT_TERMINAL_PROMPT", "0");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
+    command.env("GIT_TERMINAL_PROMPT", "0");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
 
-    command
+    Ok(command)
 }
 
 fn map_start_error(error: std::io::Error, dir: &Path) -> String {
@@ -54,36 +57,8 @@ fn map_start_error(error: std::io::Error, dir: &Path) -> String {
     }
 }
 
-pub(crate) fn spawn_git(dir: &Path, args: &[&str], interactive: bool) -> Result<Child, String> {
-    prepare(dir, args, interactive)
-        .spawn()
-        .map_err(|error| map_start_error(error, dir))
-}
-
-pub(crate) fn stop_process(pid: u32) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut command = Command::new("taskkill");
-        command
-            .args(["/PID", &pid.to_string(), "/F"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW);
-        let _ = command.status();
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill")
-            .args(["-KILL", &pid.to_string()])
-            .status();
-    }
-}
-
 pub(crate) fn git_output(dir: &Path, args: &[&str]) -> Result<GitOutput, String> {
-    let output = prepare(dir, args, false)
+    let output = prepare(dir, args)?
         .output()
         .map_err(|error| map_start_error(error, dir))?;
     Ok(GitOutput::from_output(output))
@@ -96,7 +71,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 
 /// Stdout bytes, so a binary patch is not damaged by a text conversion.
 pub(crate) fn git_stdout(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = prepare(dir, args, false)
+    let output = prepare(dir, args)?
         .output()
         .map_err(|error| map_start_error(error, dir))?;
     if output.status.success() {

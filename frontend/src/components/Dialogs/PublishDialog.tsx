@@ -65,24 +65,6 @@ function validate(name: string, description: string, homepage: string) {
   return null;
 }
 
-function isGithubAuthError(message: string) {
-  const text = message.toLowerCase();
-  return (
-    text.includes("gh auth login") ||
-    text.includes("gh auth refresh") ||
-    text.includes("not logged into") ||
-    text.includes("not logged in to") ||
-    text.includes("to get started with github cli") ||
-    text.includes("try authenticating") ||
-    text.includes("authentication required") ||
-    text.includes("requires authentication") ||
-    text.includes("to use github cli in automation") ||
-    text.includes("gh_token") ||
-    /\bhttp 401\b/.test(text) ||
-    text.includes("bad credentials")
-  );
-}
-
 export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: PublishDialogProps) {
   const [destination, setDestination] = useState<PublishDestination>("repository");
   const [name, setName] = useState("");
@@ -178,7 +160,7 @@ export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: 
     }
   };
 
-  const showLoginTerminal = destination === "repository" && error !== null && isGithubAuthError(error);
+  const showLoginTerminal = error?.includes(GH_AUTH_LOGIN);
   const destinationClass = (selected: boolean) =>
     selected
       ? "cursor-pointer rounded-md border border-sky-500 bg-sky-950/40 px-2 py-2"

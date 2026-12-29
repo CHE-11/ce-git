@@ -124,7 +124,7 @@ export function AppSettingsTab({
       >
         <p id="app-settings-intro" className="text-sm leading-5 text-zinc-400">
           Save stores appearance, Open In apps, and the settings folder. A folder keeps them in ce-git.json, including on a
-          shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git.
+          shared drive. GitHub tokens and the OpenAI key stay in this computer's credential manager. Commit settings stay in Git.
         </p>
 
         <SettingsSection id="app-settings-application" title="Application">

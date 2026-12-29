@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type {
   AiPrompts,
   AppSettings,
+  GithubMethod,
   GitSettings,
   OpenAiModel,
   OpenInCommand,
@@ -27,10 +28,7 @@ import {
   appExecutable,
   appSettings,
   appVersion,
-  gitCancelSignIn,
   gitSettings,
-  gitSignIn,
-  gitSignOut,
   listOpenAiModels,
   patchAppSettings,
   previewAppSettings,
@@ -144,21 +142,13 @@ export function SettingsDialog({
   const [ignoreError, setIgnoreError] = useState<string | null>(null);
 
   const [gitAvailable, setGitAvailable] = useState(true);
-  const [credentialManager, setCredentialManager] = useState(false);
-  const [helperConfigured, setHelperConfigured] = useState(false);
+  const [githubMethod, setGithubMethod] = useState<GithubMethod>("cli");
+  const [authBusy, setAuthBusy] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [defaultBranch, setDefaultBranch] = useState("");
   const [autocrlf, setAutocrlf] = useState("");
-  const [accounts, setAccounts] = useState<string[]>([]);
-  const [accountsError, setAccountsError] = useState<string | null>(null);
-  const [gitUsername, setGitUsername] = useState("");
   const [gitError, setGitError] = useState<string | null>(null);
-  const [gitNotice, setGitNotice] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
-  const [signingOut, setSigningOut] = useState<string | null>(null);
-  const signingInRef = useRef(false);
   const actionRef = useRef(false);
   const mountedRef = useRef(true);
   const folderPreviewRef = useRef(0);
@@ -214,9 +204,6 @@ export function SettingsDialog({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      if (signingInRef.current) {
-        void gitCancelSignIn();
-      }
     };
   }, []);
 
@@ -350,30 +337,20 @@ export function SettingsDialog({
     };
   }, []);
 
-  const applyAccount = (settings: GitSettings) => {
-    setGitAvailable(settings.gitAvailable);
-    setCredentialManager(settings.credentialManager);
-    setHelperConfigured(settings.helperConfigured);
-    setAccounts(settings.accounts);
-    setAccountsError(settings.accountsError);
-  };
-
   const applyAll = (settings: GitSettings) => {
-    applyAccount(settings);
+    setGitAvailable(settings.gitAvailable);
+    setGithubMethod(settings.githubMethod);
     setName(settings.name);
     setEmail(settings.email);
     setDefaultBranch(settings.defaultBranch);
     setAutocrlf(settings.autocrlf);
   };
 
-  const busy = saving || pickingFolder || signingIn || signingOut !== null;
+  const busy = saving || pickingFolder || authBusy;
 
   const requestClose = () => {
-    if (saving || pickingFolder || signingOut) {
+    if (busy) {
       return;
-    }
-    if (signingInRef.current) {
-      void gitCancelSignIn();
     }
     applyAppearance(openedAppearance.current.theme, openedAppearance.current.colorMode);
     onClose();
@@ -584,94 +561,6 @@ export function SettingsDialog({
     }
   };
 
-  const signIn = async () => {
-    if (actionRef.current) {
-      return;
-    }
-    const requested = gitUsername.trim();
-    if (accounts.length > 0 && !requested) {
-      setGitError("Enter the GitHub username to add.");
-      setGitNotice(null);
-      return;
-    }
-    const before = accounts;
-    actionRef.current = true;
-    signingInRef.current = true;
-    setSigningIn(true);
-    setCancelling(false);
-    setGitError(null);
-    setGitNotice(null);
-    try {
-      const next = await gitSignIn(requested);
-      if (!mountedRef.current) {
-        return;
-      }
-      applyAccount(next);
-      setGitUsername("");
-      setGitNotice(signInNotice(before, next.accounts, requested));
-    } catch (caught) {
-      if (!mountedRef.current) {
-        return;
-      }
-      const message = messageOf(caught);
-      try {
-        const latest = await gitSettings();
-        if (mountedRef.current) {
-          applyAccount(latest);
-        }
-      } catch {
-        // Keep the sign-in error when settings cannot be reloaded.
-      }
-      if (!mountedRef.current) {
-        return;
-      }
-      if (message.toLowerCase().includes("cancelled")) {
-        setGitNotice("Sign-in was cancelled.");
-      } else {
-        setGitError(message);
-      }
-    } finally {
-      signingInRef.current = false;
-      actionRef.current = false;
-      if (mountedRef.current) {
-        setSigningIn(false);
-        setCancelling(false);
-      }
-    }
-  };
-
-  const cancelSignIn = () => {
-    setCancelling(true);
-    void gitCancelSignIn();
-  };
-
-  const signOut = async (account: string) => {
-    if (actionRef.current) {
-      return;
-    }
-    actionRef.current = true;
-    setSigningOut(account);
-    setGitError(null);
-    setGitNotice(null);
-    try {
-      const next = await gitSignOut(account);
-      if (!mountedRef.current) {
-        return;
-      }
-      applyAccount(next);
-      setGitNotice("Signed out.");
-    } catch (caught) {
-      if (mountedRef.current) {
-        setGitError(messageOf(caught));
-      }
-    } finally {
-      actionRef.current = false;
-      if (mountedRef.current) {
-        setSigningOut(null);
-      }
-    }
-  };
-
   const saveGit = async () => {
     if (actionRef.current) {
       return;
@@ -683,7 +572,6 @@ export function SettingsDialog({
     actionRef.current = true;
     setSaving(true);
     setGitError(null);
-    setGitNotice(null);
     try {
       await saveGitSettings({
         name: name.trim(),
@@ -841,7 +729,7 @@ export function SettingsDialog({
       headerActions={
         changed ? (
           <>
-            <Button id="app-settings-cancel" variant="ghost" onClick={requestClose} disabled={saving || pickingFolder || signingOut !== null}>
+            <Button id="app-settings-cancel" variant="ghost" onClick={requestClose} disabled={busy}>
               <span id="app-settings-cancel-label">Cancel</span>
             </Button>
             {showSave ? (
@@ -864,6 +752,7 @@ export function SettingsDialog({
               role="tab"
               aria-selected={selected}
               aria-controls={panelId(item.id)}
+              disabled={authBusy}
               onClick={() => setTab(item.id)}
               className={cn("h-8 flex-1 text-sm", selected ? "bg-sky-600 text-white" : "bg-zinc-950 text-zinc-300 hover:bg-zinc-800")}
             >
@@ -924,28 +813,18 @@ export function SettingsDialog({
         <GitSettingsTab
           gitAvailable={gitAvailable}
           busy={busy}
-          credentialManager={credentialManager}
-          helperConfigured={helperConfigured}
-          accounts={accounts}
-          accountsError={accountsError}
-          signingIn={signingIn}
-          cancelling={cancelling}
-          signingOut={signingOut}
-          username={gitUsername}
+          method={githubMethod}
+          onMethodChange={setGithubMethod}
+          onAuthBusy={setAuthBusy}
           name={name}
           email={email}
           defaultBranch={defaultBranch}
           autocrlf={autocrlf}
           error={gitError}
-          notice={gitNotice}
           onNameChange={setName}
           onEmailChange={setEmail}
           onDefaultBranchChange={setDefaultBranch}
           onAutocrlfChange={setAutocrlf}
-          onUsernameChange={setGitUsername}
-          onSignIn={() => void signIn()}
-          onCancelSignIn={cancelSignIn}
-          onSignOut={(account) => void signOut(account)}
           onSubmit={() => void saveGit()}
         />
       ) : null}
@@ -1153,27 +1032,6 @@ function listsMatch(left: readonly string[], right: readonly string[]) {
 
 function promptsMatch(left: AiPrompts, right: AiPrompts) {
   return left[0] === right[0] && left[1] === right[1] && left[2] === right[2];
-}
-
-function signInNotice(before: string[], after: string[], requested: string) {
-  const requestedMatch = after.find((account) => account.toLowerCase() === requested.toLowerCase());
-  if (requested && requestedMatch) {
-    const already = before.some((account) => account.toLowerCase() === requested.toLowerCase());
-    return already ? `Signed in again as ${requestedMatch}.` : `Signed in as ${requestedMatch}.`;
-  }
-  if (after.length === 0) {
-    return "Git Credential Manager closed without a GitHub account.";
-  }
-  const added = after.filter(
-    (account) => !before.some((known) => known.toLowerCase() === account.toLowerCase()),
-  );
-  if (added.length === 0) {
-    return "GitHub reused the account already saved. Enter the other GitHub username and switch to that account in the browser.";
-  }
-  if (added.length === 1) {
-    return `Signed in as ${added[0]}.`;
-  }
-  return `Signed in as ${added.join(", ")}.`;
 }
 
 function chosenModel(listed: OpenAiModel[], current: string) {

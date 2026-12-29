@@ -81,7 +81,7 @@ export function GitPushConfirmationDialog({
       {phase === "confirm" ? (
         <p id="push-confirm-copy" className="text-sm text-zinc-300">
           Push {count} repositories to GitHub. Repos with nothing to push are skipped. A repository with no remote is created as a
-          private GitHub repo when the GitHub CLI is signed in. Local-only repositories are skipped. GitHub gists are pushed
+          private GitHub repo if your account has permission. Local-only repositories are skipped. GitHub gists are pushed
           with other GitHub remotes. Remotes on other hosts are skipped.
         </p>
       ) : (

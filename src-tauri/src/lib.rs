@@ -41,25 +41,6 @@ fn save_git_settings(
 }
 
 #[tauri::command]
-async fn git_sign_in(username: String) -> Result<git::GitSettings, String> {
-    git::forget_cached_auth();
-    tauri::async_runtime::spawn_blocking(move || git::git_sign_in(username))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-fn git_sign_out(account: String) -> Result<git::GitSettings, String> {
-    git::forget_cached_auth();
-    git::git_sign_out(account)
-}
-
-#[tauri::command]
-fn git_cancel_sign_in() {
-    git::git_cancel_sign_in();
-}
-
-#[tauri::command]
 fn app_settings(app: tauri::AppHandle) -> Result<app_settings::AppSettings, String> {
     app_settings::app_settings(&app)
 }
@@ -391,10 +372,7 @@ async fn list_github_repos(account: String) -> Result<git::GithubRepos, String> 
         tauri::async_runtime::spawn_blocking(move || git::prepare_github_repos(&account))
             .await
             .map_err(|error| error.to_string())??;
-    let (repos, truncated) = match prepared.token {
-        Some(token) => git::fetch_github_repos(&token).await?,
-        None => (Vec::new(), false),
-    };
+    let (repos, truncated) = git::fetch_github_repos(&prepared.token).await?;
     let account = prepared.account.clone();
     let repos = repos
         .into_iter()
@@ -408,7 +386,7 @@ async fn list_github_repos(account: String) -> Result<git::GithubRepos, String> 
         account: prepared.account,
         repos,
         truncated,
-        notice: prepared.notice,
+        notice: None,
     })
 }
 
@@ -418,10 +396,7 @@ async fn list_github_gists(account: String) -> Result<git::GithubGists, String> 
         tauri::async_runtime::spawn_blocking(move || git::prepare_github_repos(&account))
             .await
             .map_err(|error| error.to_string())??;
-    let (gists, truncated) = match prepared.token {
-        Some(token) => git::fetch_github_gists(&token).await?,
-        None => (Vec::new(), false),
-    };
+    let (gists, truncated) = git::fetch_github_gists(&prepared.token).await?;
     let account = prepared.account.clone();
     let gists = gists
         .into_iter()
@@ -435,7 +410,7 @@ async fn list_github_gists(account: String) -> Result<git::GithubGists, String> 
         account: prepared.account,
         gists,
         truncated,
-        notice: prepared.notice,
+        notice: None,
     })
 }
 
@@ -1095,6 +1070,9 @@ fn separate_dev_instance(context: &mut tauri::Context<tauri::Wry>) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if git::auth::run_helper() {
+        return;
+    }
     #[cfg_attr(not(all(windows, debug_assertions)), allow(unused_mut))]
     let mut context = tauri::generate_context!();
     #[cfg(all(windows, debug_assertions))]
@@ -1113,6 +1091,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            git::auth::load_method(app.handle())?;
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
             #[cfg(debug_assertions)]
             let icon = dev_taskbar_icon(&icon);
@@ -1142,9 +1121,11 @@ pub fn run() {
             git_available,
             git_settings,
             save_git_settings,
-            git_sign_in,
-            git_sign_out,
-            git_cancel_sign_in,
+            git::auth::set_github_method,
+            git::auth::github_token_saved,
+            git::auth::save_github_token,
+            git::auth::delete_github_token,
+            git::auth::check_github_auth,
             app_settings,
             save_app_settings,
             app_release,

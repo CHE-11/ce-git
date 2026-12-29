@@ -447,7 +447,7 @@ export interface ActionRunResponse {
   tag: string | null;
   tags: string[];
   headSha: string;
-  workflowName: string;
+  workflowName: string | null;
   displayTitle: string;
   number: number;
   status: string;
@@ -499,16 +499,15 @@ export interface UpdatePullRequestRequest {
   state?: "open" | "closed";
 }
 
+export type GithubMethod = "cli" | "token";
+
 export interface GitSettings {
   gitAvailable: boolean;
-  credentialManager: boolean;
-  helperConfigured: boolean;
+  githubMethod: GithubMethod;
   name: string;
   email: string;
   defaultBranch: string;
   autocrlf: string;
-  accounts: string[];
-  accountsError: string | null;
 }
 
 export interface AiCommitDraft {

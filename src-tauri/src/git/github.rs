@@ -1,12 +1,10 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::settings::{clean_account, read_git_settings, redact_secrets};
+use super::settings::{clean_account, redact_secrets};
 
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: u32 = 10;
@@ -15,14 +13,14 @@ const AUTH_TTL: Duration = Duration::from_secs(600);
 const SIGN_IN_AGAIN: &str = "GitHub rejected the saved sign-in. Sign in again from Settings.";
 
 struct CachedAuth {
-    requested: String,
     account: String,
     token: String,
     at: Instant,
 }
 
-// Tokens stay in memory only, so each PR action does not start `git credential fill`.
-static AUTH_CACHE: Mutex<Vec<CachedAuth>> = Mutex::new(Vec::new());
+// Re-read the selected credential on every operation so CLI switches and logout
+// take effect immediately. Only reuse the identity for the exact same token.
+static AUTH_CACHE: Mutex<Option<CachedAuth>> = Mutex::new(None);
 
 /// An authenticated GitHub API client for one signed-in account.
 pub(crate) struct GithubSession {
@@ -79,17 +77,21 @@ impl GithubSession {
             .map_err(|_| format!("{action}: GitHub returned an unexpected reply."))
     }
 
-    /// Reads a paginated list. `path` must already contain a query string.
+    /// Reads a paginated list with or without an existing query string.
     pub(crate) async fn get_pages(
         &self,
         path: &str,
         max_pages: u32,
         action: &str,
     ) -> Result<(Vec<serde_json::Value>, bool), String> {
+        let separator = if path.contains('?') { '&' } else { '?' };
         let mut items = Vec::new();
         for page in 1..=max_pages {
             let values: Vec<serde_json::Value> = self
-                .get_json(&format!("{path}&per_page={PAGE_SIZE}&page={page}"), action)
+                .get_json(
+                    &format!("{path}{separator}per_page={PAGE_SIZE}&page={page}"),
+                    action,
+                )
                 .await?;
             let full = values.len() >= PAGE_SIZE;
             items.extend(values);
@@ -144,50 +146,55 @@ fn graphql_errors(reply: &serde_json::Value) -> Option<String> {
     }
 }
 
-/// A session for `preferred` when that account is signed in, otherwise for the first account.
-pub(crate) fn github_session(preferred: &str) -> Result<GithubSession, String> {
-    let requested = preferred.trim().to_ascii_lowercase();
-    if let Ok(cache) = AUTH_CACHE.lock() {
-        if let Some(hit) = cache
-            .iter()
-            .find(|entry| entry.requested == requested && entry.at.elapsed() < AUTH_TTL)
-        {
-            return Ok(GithubSession {
-                account: hit.account.clone(),
-                token: hit.token.clone(),
-                client: github_client()?,
-            });
+pub(super) async fn verify_account(token: &str) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct User {
+        login: String,
+    }
+    let session = GithubSession {
+        account: String::new(),
+        token: token.to_owned(),
+        client: github_client()?,
+    };
+    let user: User = session
+        .get_json("/user", "Could not check GitHub sign-in")
+        .await?;
+    clean_account(&user.login)
+}
+
+/// Called on blocking workers, alongside Git and the OS credential store.
+pub(super) fn github_session() -> Result<GithubSession, String> {
+    let token = super::auth::access_token(super::auth::method())?;
+    let cached = AUTH_CACHE.lock().ok().and_then(|cache| {
+        cache
+            .as_ref()
+            .filter(|hit| hit.token == token && hit.at.elapsed() < AUTH_TTL)
+            .map(|hit| hit.account.clone())
+    });
+    let account = match cached {
+        Some(account) => account,
+        None => {
+            let account = tauri::async_runtime::block_on(verify_account(&token))?;
+            if let Ok(mut cache) = AUTH_CACHE.lock() {
+                *cache = Some(CachedAuth {
+                    account: account.clone(),
+                    token: token.clone(),
+                    at: Instant::now(),
+                });
+            }
+            account
         }
-    }
-    let prepared = match prepare_github_repos(preferred) {
-        Ok(prepared) => prepared,
-        Err(_) if !requested.is_empty() => prepare_github_repos("")?,
-        Err(error) => return Err(error),
     };
-    let Some(token) = prepared.token else {
-        return Err(prepared
-            .notice
-            .unwrap_or_else(|| "No GitHub account is signed in. Sign in from Settings.".into()));
-    };
-    if let Ok(mut cache) = AUTH_CACHE.lock() {
-        cache.retain(|entry| entry.requested != requested && entry.at.elapsed() < AUTH_TTL);
-        cache.push(CachedAuth {
-            requested,
-            account: prepared.account.clone(),
-            token: token.clone(),
-            at: Instant::now(),
-        });
-    }
     Ok(GithubSession {
-        account: prepared.account,
+        account,
         token,
         client: github_client()?,
     })
 }
 
-pub(crate) fn forget_cached_auth() {
+pub(super) fn forget_cached_auth() {
     if let Ok(mut cache) = AUTH_CACHE.lock() {
-        cache.clear();
+        *cache = None;
     }
 }
 
@@ -281,8 +288,7 @@ pub struct GithubGists {
 pub(crate) struct PreparedGithubRepos {
     pub accounts: Vec<String>,
     pub account: String,
-    pub token: Option<String>,
-    pub notice: Option<String>,
+    pub token: String,
 }
 
 #[derive(Deserialize)]
@@ -306,34 +312,13 @@ struct RepoPage {
 }
 
 pub(crate) fn prepare_github_repos(account: &str) -> Result<PreparedGithubRepos, String> {
-    let settings = read_git_settings()?;
-    if !settings.git_available {
-        return Ok(empty(
-            "git was not found on PATH. Paste a repository URL to clone.",
-        ));
-    }
-    if let Some(error) = settings.accounts_error {
-        return Err(error);
-    }
-    if !settings.credential_manager {
-        return Ok(empty(
-            "Git Credential Manager was not found. Paste a repository URL to clone.",
-        ));
-    }
-    if settings.accounts.is_empty() {
-        return Ok(empty(
-            "No GitHub account is signed in. Paste a URL, or sign in from Settings.",
-        ));
-    }
-
-    let account = resolve_account(&settings.accounts, account)?;
-    let account = clean_account(&account)?;
-    let token = github_token(&account)?;
+    let session = github_session()?;
+    let accounts = vec![session.account];
+    let account = resolve_account(&accounts, account)?;
     Ok(PreparedGithubRepos {
-        accounts: settings.accounts,
+        accounts,
         account,
-        token: Some(token),
-        notice: None,
+        token: session.token,
     })
 }
 
@@ -450,14 +435,7 @@ pub(crate) async fn publish_gist(
         Ok(prepared) => prepared,
         Err(error) => return Outcome::Failed(error),
     };
-    let Some(token) = prepared.token else {
-        return Outcome::Failed(
-            prepared
-                .notice
-                .unwrap_or_else(|| "No GitHub account is signed in. Sign in from Settings.".into()),
-        );
-    };
-
+    let token = prepared.token;
     let created = match create_github_gist(&token, &prepared.description, prepared.secret).await {
         Ok(created) => created,
         Err(error) => return Outcome::Failed(error),
@@ -492,8 +470,7 @@ pub(crate) async fn publish_gist(
 struct PreparedGistPublish {
     branch: String,
     account: String,
-    token: Option<String>,
-    notice: Option<String>,
+    token: String,
     description: String,
     secret: bool,
 }
@@ -508,7 +485,6 @@ fn prepare_gist_publish(
         branch,
         account: prepared.account,
         token: prepared.token,
-        notice: prepared.notice,
         description: options.description.trim().to_string(),
         secret: options.secret,
     })
@@ -596,15 +572,6 @@ async fn delete_github_gist(token: &str, id: &str) -> Result<(), String> {
     ))
 }
 
-fn empty(notice: &str) -> PreparedGithubRepos {
-    PreparedGithubRepos {
-        accounts: Vec::new(),
-        account: String::new(),
-        token: None,
-        notice: Some(notice.to_string()),
-    }
-}
-
 fn resolve_account(accounts: &[String], requested: &str) -> Result<String, String> {
     let requested = requested.trim();
     if requested.is_empty() {
@@ -626,103 +593,6 @@ fn resolve_account(accounts: &[String], requested: &str) -> Result<String, Strin
         return Ok(account.clone());
     }
     Err("That GitHub account is not signed in.".into())
-}
-
-fn github_token(account: &str) -> Result<String, String> {
-    let dir = std::env::current_dir().unwrap_or_else(|_| std::env::temp_dir());
-    let mut command = Command::new("git");
-    command
-        .args(["-c", "credential.interactive=never", "credential", "fill"])
-        .current_dir(&dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-
-    let mut child = command.spawn().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            "git was not found on PATH".to_string()
-        } else {
-            format!("Failed to start git: {error}")
-        }
-    })?;
-    {
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "Could not ask Git for the saved GitHub sign-in.".to_string())?;
-        let request = format!("protocol=https\nhost=github.com\nusername={account}\n\n");
-        stdin
-            .write_all(request.as_bytes())
-            .map_err(|error| format!("Could not ask Git for the saved GitHub sign-in: {error}"))?;
-    }
-
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("Reading GitHub credentials failed: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "Reading GitHub credentials failed: {}",
-            redact_credential_text(stderr.trim())
-        ));
-    }
-
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    credential_for_account(&stdout, account)
-}
-
-fn credential_for_account(stdout: &str, account: &str) -> Result<String, String> {
-    let mut username = None;
-    let mut password = None;
-    for line in stdout.lines() {
-        let line = line.trim();
-        if let Some(value) = line.strip_prefix("username=") {
-            if username.is_none() && !value.is_empty() {
-                username = Some(value.to_string());
-            }
-        } else if let Some(value) = line.strip_prefix("password=") {
-            if password.is_some() {
-                continue;
-            }
-            if !valid_token(value) {
-                return Err(missing_credential(account));
-            }
-            password = Some(value.to_string());
-        }
-    }
-    let Some(password) = password else {
-        return Err(missing_credential(account));
-    };
-    let Some(username) = username else {
-        return Err("Git did not say which GitHub account this credential belongs to.".into());
-    };
-    if !username.eq_ignore_ascii_case(account) {
-        return Err(format!(
-            "Git saved a credential for {username}, not {account}."
-        ));
-    }
-    Ok(password)
-}
-
-fn missing_credential(account: &str) -> String {
-    format!("No GitHub credentials are stored for {account}. Sign in from Settings.")
-}
-
-fn valid_token(value: &str) -> bool {
-    !value.is_empty()
-        && !value
-            .chars()
-            .any(|character| character.is_whitespace() || character.is_control())
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
 pub(crate) fn clone_url_for_account(url: &str, account: &str) -> String {
@@ -977,8 +847,11 @@ fn reserved_windows_name(name: &str) -> bool {
 }
 
 fn gist_api_error(action: &str, status: u16, body: &str) -> String {
-    if status == 401 || missing_gist_scope(status, body) {
-        return "GitHub rejected the saved sign-in. Sign in again from Settings.".into();
+    if status == 401 {
+        return SIGN_IN_AGAIN.into();
+    }
+    if missing_gist_scope(status, body) {
+        return "GitHub denied access to gists. Check Gists permissions for the sign-in selected in Settings → Git.".into();
     }
     let message = serde_json::from_str::<ApiError>(body)
         .ok()
@@ -1035,34 +908,9 @@ fn redact_credential_text(value: &str) -> String {
 mod tests {
     use super::{
         ApiGist, ApiRepo, accept_created_gist, accept_gist, accept_repo, api_error,
-        clone_url_for_account, credential_for_account, gist_api_error, gist_folder_name,
-        parse_gist_page, parse_repo_page, redact_credential_text, resolve_account,
+        clone_url_for_account, gist_api_error, gist_folder_name, parse_gist_page, parse_repo_page,
+        redact_credential_text, resolve_account,
     };
-
-    #[test]
-    fn reads_a_github_token_from_credential_fill() {
-        let stdout =
-            "protocol=https\nhost=github.com\nusername=octocat\npassword=gho_secretvalue\n";
-        assert_eq!(
-            credential_for_account(stdout, "octocat").as_deref(),
-            Ok("gho_secretvalue")
-        );
-        assert_eq!(
-            credential_for_account(stdout, "Octocat").as_deref(),
-            Ok("gho_secretvalue")
-        );
-        let mismatch = credential_for_account(stdout, "other").unwrap_err();
-        assert!(mismatch.contains("octocat"));
-        assert!(mismatch.contains("not other"));
-        assert!(!mismatch.contains("gho_"));
-        assert!(credential_for_account("password=\n", "octocat").is_err());
-        assert!(credential_for_account("password=has spaces\n", "octocat").is_err());
-        assert!(credential_for_account("password=gho_secret\nmore\n", "octocat").is_err());
-        assert!(
-            credential_for_account("username=octocat\npassword=gho_secret\nmore\n", "octocat")
-                .is_ok()
-        );
-    }
 
     #[test]
     fn clone_url_names_the_selected_account() {
@@ -1192,14 +1040,14 @@ mod tests {
     }
 
     #[test]
-    fn gist_scope_errors_ask_for_settings_sign_in() {
+    fn gist_scope_errors_explain_missing_permission() {
         assert_eq!(
             gist_api_error(
                 "Could not create the GitHub gist",
                 403,
                 r#"{"message":"Resource not accessible by integration"}"#,
             ),
-            "GitHub rejected the saved sign-in. Sign in again from Settings."
+            "GitHub denied access to gists. Check Gists permissions for the sign-in selected in Settings → Git."
         );
         let message = gist_api_error(
             "Could not list GitHub gists",

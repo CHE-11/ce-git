@@ -23,6 +23,7 @@ import type {
   FilePatch,
   GeneratedCommit,
   GithubGists,
+  GithubMethod,
   GithubRepos,
   GistPublishOptions,
   GitSettings,
@@ -90,16 +91,24 @@ export function saveGitSettings(settings: {
   return invoke<void>("save_git_settings", settings);
 }
 
-export function gitSignIn(username: string) {
-  return invoke<GitSettings>("git_sign_in", { username });
+export function setGithubMethod(method: GithubMethod) {
+  return invoke<void>("set_github_method", { method });
 }
 
-export function gitSignOut(account: string) {
-  return invoke<GitSettings>("git_sign_out", { account });
+export function githubTokenSaved() {
+  return invoke<boolean>("github_token_saved");
 }
 
-export function gitCancelSignIn() {
-  return invoke<void>("git_cancel_sign_in");
+export function saveGithubToken(token: string) {
+  return invoke<string>("save_github_token", { token });
+}
+
+export function deleteGithubToken() {
+  return invoke<void>("delete_github_token");
+}
+
+export function checkGithubAuth() {
+  return invoke<string>("check_github_auth");
 }
 
 export function appSettings() {

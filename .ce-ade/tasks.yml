@@ -49,6 +49,3 @@
 "Bump":
   command: "pnpm version:bump"
   color: "#c49816"
-  group:
-    kind: build
-    isDefault: true

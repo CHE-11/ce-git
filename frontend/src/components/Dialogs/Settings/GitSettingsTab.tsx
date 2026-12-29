@@ -1,5 +1,15 @@
-import { useMemo } from "react";
-import { domId } from "../../../lib/tree";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { GithubMethod } from "../../../../../types/git";
+import {
+  checkGithubAuth,
+  deleteGithubToken,
+  githubTokenSaved,
+  openGithubUrl,
+  openInTerminal,
+  saveGithubToken,
+  setGithubMethod,
+} from "../../../lib/git-client";
+import { messageOf } from "../../../lib/tree";
 import { Button } from "../../Button";
 
 const LINE_ENDINGS: { id: string; label: string }[] = [
@@ -15,56 +25,36 @@ const fieldClass =
 type GitSettingsTabProps = {
   gitAvailable: boolean;
   busy: boolean;
-  credentialManager: boolean;
-  helperConfigured: boolean;
-  accounts: string[];
-  accountsError: string | null;
-  signingIn: boolean;
-  cancelling: boolean;
-  signingOut: string | null;
-  username: string;
+  method: GithubMethod;
+  onMethodChange: (method: GithubMethod) => void;
+  onAuthBusy: (busy: boolean) => void;
   name: string;
   email: string;
   defaultBranch: string;
   autocrlf: string;
   error: string | null;
-  notice: string | null;
   onNameChange: (name: string) => void;
   onEmailChange: (email: string) => void;
   onDefaultBranchChange: (branch: string) => void;
   onAutocrlfChange: (autocrlf: string) => void;
-  onUsernameChange: (username: string) => void;
-  onSignIn: () => void;
-  onCancelSignIn: () => void;
-  onSignOut: (account: string) => void;
   onSubmit: () => void;
 };
 
 export function GitSettingsTab({
   gitAvailable,
   busy,
-  credentialManager,
-  helperConfigured,
-  accounts,
-  accountsError,
-  signingIn,
-  cancelling,
-  signingOut,
-  username,
+  method,
+  onMethodChange,
+  onAuthBusy,
   name,
   email,
   defaultBranch,
   autocrlf,
   error,
-  notice,
   onNameChange,
   onEmailChange,
   onDefaultBranchChange,
   onAutocrlfChange,
-  onUsernameChange,
-  onSignIn,
-  onCancelSignIn,
-  onSignOut,
   onSubmit,
 }: GitSettingsTabProps) {
   const lineEndings = useMemo(() => {
@@ -90,97 +80,7 @@ export function GitSettingsTab({
             onSubmit();
           }}
         >
-          <p id="git-settings-intro" className="mt-4 text-sm text-zinc-300">
-            Sign in to GitHub for pull, push, and gists, and set the name and email Git writes on new commits.
-          </p>
-
-          <section id="git-account-section" className="mt-4">
-            <h3 id="git-account-heading" className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
-              Account
-            </h3>
-            <p id="git-account-status" className="mt-2 text-sm text-zinc-300">
-              {accountStatus(credentialManager, helperConfigured, accounts)}
-            </p>
-            {accounts.length > 0 ? (
-              <div id="git-account-list" className="mt-3 flex flex-col gap-2">
-                {accounts.map((account) => (
-                  <div
-                    id={domId("git-account", account)}
-                    key={account}
-                    className="flex items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2"
-                  >
-                    <span id={domId("git-account-name", account)} className="truncate text-sm text-zinc-100">
-                      {account}
-                    </span>
-                    <Button id={domId("git-account-sign-out", account)} variant="ghost" onClick={() => onSignOut(account)} disabled={busy}>
-                      <span id={domId("git-account-sign-out-label", account)}>
-                        {signingOut === account ? "Signing out…" : "Sign out"}
-                      </span>
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {accountsError ? (
-              <p id="git-account-error" className="mt-2 text-sm text-red-400">
-                {accountsError}
-              </p>
-            ) : null}
-            {credentialManager && !helperConfigured ? (
-              <p id="git-helper-hint" className="mt-2 text-xs text-zinc-500">
-                Sign-in sets Git Credential Manager as Git's credential helper.
-              </p>
-            ) : null}
-            <label
-              id="git-username-label"
-              htmlFor="git-username-input"
-              className="mt-3 mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase"
-            >
-              GitHub username
-            </label>
-            <input
-              id="git-username-input"
-              value={username}
-              onChange={(event) => onUsernameChange(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  onSignIn();
-                }
-              }}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy || signingIn}
-              placeholder={accounts.length === 0 ? "Optional for the first account" : "other-user"}
-              className={fieldClass}
-            />
-            <p id="git-username-hint" className="mt-1 text-xs text-zinc-500">
-              {accounts.length === 0
-                ? "Leave this blank to use the GitHub account already open in the browser."
-                : "Enter the other GitHub username. Switch to that account in the browser before authorizing."}
-            </p>
-            <div id="git-sign-in-row" className="mt-3 flex flex-wrap items-center gap-2">
-              {signingIn ? (
-                <>
-                  <p id="git-sign-in-status" className="text-sm text-zinc-300">
-                    Waiting for Git Credential Manager. Finish in the browser when it opens.
-                  </p>
-                  <Button id="git-sign-in-cancel" variant="ghost" onClick={onCancelSignIn} disabled={cancelling}>
-                    <span id="git-sign-in-cancel-label">{cancelling ? "Cancelling…" : "Cancel sign-in"}</span>
-                  </Button>
-                </>
-              ) : (
-                <Button
-                  id="git-sign-in"
-                  variant={accounts.length === 0 ? "primary" : "secondary"}
-                  onClick={onSignIn}
-                  disabled={!credentialManager || busy}
-                >
-                  <span id="git-sign-in-label">Sign in with GitHub</span>
-                </Button>
-              )}
-            </div>
-          </section>
+          <GithubSignIn method={method} onMethodChange={onMethodChange} busy={busy} onAuthBusy={onAuthBusy} />
 
           <section id="git-commits-section" className="mt-5">
             <h3 id="git-commits-heading" className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
@@ -267,26 +167,179 @@ export function GitSettingsTab({
           {error}
         </p>
       ) : null}
-      {notice ? (
-        <p id="git-settings-notice" className="mt-3 text-sm text-zinc-300" role="status">
-          {notice}
-        </p>
-      ) : null}
     </>
   );
 }
 
-function accountStatus(credentialManager: boolean, helperConfigured: boolean, accounts: string[]) {
-  if (!credentialManager) {
-    return "Install Git for Windows to sign in with Git Credential Manager, then restart ce-git.";
-  }
-  if (accounts.length === 0) {
-    return helperConfigured
-      ? "Sign in to store a GitHub account for HTTPS pull and push."
-      : "Sign in to store a GitHub account and set Git Credential Manager as Git's credential helper.";
-  }
-  if (accounts.length === 1) {
-    return "HTTPS remotes use this account through Git Credential Manager. SSH remotes keep using your SSH keys.";
-  }
-  return "HTTPS remotes use these accounts through Git Credential Manager. SSH remotes keep using your SSH keys.";
+function GithubSignIn({
+  method,
+  onMethodChange,
+  busy,
+  onAuthBusy,
+}: Pick<GitSettingsTabProps, "method" | "onMethodChange" | "busy" | "onAuthBusy">) {
+  const [token, setToken] = useState("");
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [notice, setNotice] = useState("");
+  const [problem, setProblem] = useState("");
+  const [pending, setPending] = useState("");
+  const working = useRef(false);
+
+  useEffect(() => {
+    if (method !== "token") return;
+    let current = true;
+    setSaved(null);
+    void githubTokenSaved().then(
+      (exists) => { if (current) setSaved(exists); },
+      (error) => { if (current) setProblem(messageOf(error)); },
+    );
+    return () => { current = false; };
+  }, [method]);
+
+  const run = async (label: string, work: () => Promise<string>) => {
+    if (busy || working.current) return;
+    working.current = true;
+    onAuthBusy(true);
+    setPending(label);
+    setProblem("");
+    setNotice("");
+    try {
+      setNotice(await work());
+    } catch (error) {
+      setProblem(messageOf(error));
+    } finally {
+      setPending("");
+      onAuthBusy(false);
+      working.current = false;
+    }
+  };
+
+  const choose = (next: GithubMethod) => {
+    if (next === method) return;
+    setToken("");
+    void run("Switching…", async () => {
+      await setGithubMethod(next);
+      onMethodChange(next);
+      return "";
+    });
+  };
+
+  const save = () => {
+    if (!token.trim()) return;
+    void run("Checking token…", async () => {
+      const value = token.trim();
+      setToken("");
+      const login = await saveGithubToken(value);
+      setSaved(true);
+      return `Token saved for ${login}.`;
+    });
+  };
+
+  const check = () => void run("Checking GitHub…", async () => {
+    const login = await checkGithubAuth();
+    return `Connected to GitHub as ${login}.`;
+  });
+
+  return (
+    <fieldset id="git-account-section" className="mt-4" disabled={busy}>
+      <legend id="git-account-heading" className="text-xs font-semibold tracking-wide text-zinc-400 uppercase">
+        GitHub authentication
+      </legend>
+      <p id="git-auth-scope" className="mt-1 text-xs leading-5 text-zinc-400">
+        Changes apply immediately on this device to GitHub features and HTTPS remotes. SSH keeps using your keys.
+      </p>
+      <div id="git-auth-method" className="mt-3 flex flex-wrap gap-2">
+        {(["cli", "token"] as const).map((option) => (
+          <label
+            key={option}
+            className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2 text-sm ${method === option
+              ? "border-sky-500 bg-sky-950 text-sky-100"
+              : "border-zinc-700 bg-zinc-950 text-zinc-300"}`}
+          >
+            <input
+              id={`git-auth-${option}`}
+              type="radio"
+              name="github-auth"
+              value={option}
+              checked={method === option}
+              onChange={() => choose(option)}
+              className="accent-sky-500"
+            />
+            {option === "cli" ? "GitHub CLI" : "Fine-grained personal access token"}
+          </label>
+        ))}
+      </div>
+      {method === "cli" ? (
+        <>
+          <p id="git-cli-hint" className="mt-3 text-sm leading-5 text-zinc-300">
+            Use your active github.com account from GitHub CLI. Only credentials in the OS credential store are accepted.
+            After signing in, check the connection here.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button id="git-cli-login" variant="primary" onClick={() => void run("Opening terminal…", async () => {
+              await openInTerminal(".", "gh auth login");
+              return "Finish gh auth login for GitHub.com in the terminal.";
+            })}>
+              Sign in with GitHub CLI
+            </Button>
+            <Button id="git-cli-check" onClick={check}>Check connection</Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="mt-3 mb-1 flex items-center justify-between gap-2 text-sm">
+            <label htmlFor="git-token" className="text-zinc-300">
+              {saved ? "Replacement token" : "Personal access token"}
+            </label>
+            <Button id="git-token-create" variant="link" onClick={() => void run("Opening GitHub…", async () => {
+              await openGithubUrl("https://github.com/settings/personal-access-tokens/new");
+              return "";
+            })}>
+              Create token on GitHub
+            </Button>
+          </div>
+          <input
+            id="git-token"
+            type="password"
+            autoComplete="new-password"
+            spellCheck={false}
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                save();
+              }
+            }}
+            aria-describedby="git-token-hint"
+            placeholder={saved ? "Token saved on this device" : "github_pat_…"}
+            className={fieldClass}
+          />
+          <p id="git-token-hint" className="mt-1 text-xs leading-5 text-zinc-400">
+            Stored in your OS credential manager. Grant Contents read access to pull and write access to push.
+            Switching methods keeps the saved token.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button id="git-token-save" variant="primary" onClick={save} disabled={!token.trim() || saved === null}>
+              {saved ? "Verify and replace" : "Verify and save"}
+            </Button>
+            {saved && (
+              <>
+                <Button id="git-token-check" onClick={check} disabled={!!token}>Check connection</Button>
+                <Button id="git-token-remove" variant="ghost" onClick={() => void run("Removing token…", async () => {
+                  await deleteGithubToken();
+                  setToken("");
+                  setSaved(false);
+                  return "Token removed from this device.";
+                })}>
+                  Remove token
+                </Button>
+              </>
+            )}
+          </div>
+        </>
+      )}
+      {problem && <p id="git-auth-error" role="alert" className="mt-2 text-sm text-red-400">{problem}</p>}
+      {(pending || notice) && <p id="git-auth-status" role="status" className="mt-2 text-sm text-zinc-300">{pending || notice}</p>}
+    </fieldset>
+  );
 }

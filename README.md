@@ -1,8 +1,10 @@
 # ce-git
 
+**ce-git is a desktop Git manager for GitHub.com and local repositories only.** You can work locally without a GitHub account.
+
 I built ce-git because I keep dozens of Git repositories in one folder. Some sit side by side. Others live inside another repo. When I sit down to work, I want to see what changed and pull updates across the whole folder without opening each repo in turn.
 
-ce-git is a desktop Git client that shows those repos in the same folder tree you already use. You can review a single diff, pull updates for a group of repos, or draft a separate commit message for each project you changed.
+ce-git shows those repos in the same folder tree you already use. You can review a single diff, pull updates for a group of repos, or draft a separate commit message for each project you changed.
 
 https://github.com/user-attachments/assets/66df062a-c5a1-4f08-8279-45aeaec771b4
 
@@ -37,7 +39,7 @@ If the checked-out branch and the remote default branch both have new commits, c
 
 ce-git pushes commits from the current branch to GitHub, including GitHub gists. If the branch has no upstream, ce-git sets one with `git push -u origin HEAD`. It skips local-only repos, repos with a non-GitHub `origin`, and branches with nothing to push.
 
-**Pushing can publish a new repo.** If a repo has commits but no `origin`, ce-git can create a private GitHub repository and push to it when the GitHub CLI is signed in. Check the selection before pushing, even if you’ve never set up a remote.
+**Pushing can publish a new repo.** If a repo has commits but no `origin`, ce-git can create a private GitHub repository and push to it when the selected GitHub account has permission. Check the selection before pushing, even if you’ve never set up a remote.
 
 ## Review and commit changes
 
@@ -53,9 +55,12 @@ Choose **AI Commits** and pick a prompt to draft a message for each repo with ch
 
 ## Git and GitHub setup
 
-ce-git uses the `git` executable on your `PATH` and your existing Git authentication setup. To publish repositories, install the [GitHub CLI](https://github.com/cli/cli#installation) and run `gh auth login` in a terminal.
+Install Git and make sure `git` is on your `PATH`. For GitHub, choose one sign-in method in **Settings → Git**. The choice applies immediately on this device to GitHub features and HTTPS operations, including clone, pull and push. SSH remotes keep using your SSH keys.
 
-You can also clone repositories and gists, create pull requests, review their changes, and merge them from ce-git.
+- **GitHub CLI** (default). Install a current [GitHub CLI](https://cli.github.com/), choose **Sign in with GitHub CLI**, and finish `gh auth login` for GitHub.com. Select **Check connection** to confirm the active account. Use `gh auth switch` to change accounts. ce-git only accepts CLI credentials from the OS credential store. If [the CLI falls back to a plaintext file](https://cli.github.com/manual/gh_auth_login), check `gh auth status`, unlock the credential store, and sign in again.
+- **Fine-grained personal access token**. [Create a token on GitHub](https://github.com/settings/personal-access-tokens/new), choose the resource owner and repositories, paste the token into ce-git, then select **Verify and save**. This works without the GitHub CLI. ce-git stores the token in the operating system’s credential manager, separate from your workspace settings. Switching methods keeps the token. **Remove token** deletes the local copy. Revoke it on GitHub to invalidate it everywhere.
+
+Give the token only the [permissions](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) you need. Use **Contents** read for pulls and write for pushes, **Pull requests** for reviews and changes, **Actions** read for workflow runs, and **Gists** for gists. Creating a repository requires **Administration** write and the token must also cover the new repository to push to it.
 
 ## Run from source
 

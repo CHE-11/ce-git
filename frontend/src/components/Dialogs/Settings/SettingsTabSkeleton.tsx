@@ -30,7 +30,7 @@ function AppSkeleton() {
     <SkeletonPanel id="settings-panel-app" labelledBy="settings-tab-app" className="mt-4 flex flex-col gap-3">
       <TextSkeleton
         id="settings-skeleton-app-intro"
-        text="Save stores appearance, Open In apps, and the settings folder. A folder keeps them in ce-git.json, including on a shared drive. The OpenAI key stays in this computer's credential manager, and Git settings stay in Git."
+        text="Save stores appearance, Open In apps, and the settings folder. A folder keeps them in ce-git.json, including on a shared drive. GitHub tokens and the OpenAI key stay in this computer's credential manager. Commit settings stay in Git."
         textClassName="text-sm leading-5"
       />
 
@@ -168,29 +168,15 @@ function AppSkeleton() {
 function GitSkeleton() {
   return (
     <SkeletonPanel id="settings-panel-git" labelledBy="settings-tab-git">
-      <TextSkeleton
-        id="settings-skeleton-git-intro"
-        text="Sign in to GitHub for pull and push, and set the name and email Git writes on new commits."
-        className="mt-4"
-        textClassName="text-sm"
-      />
-
       <section id="settings-skeleton-git-account" className="mt-4">
-        <LineBone id="settings-skeleton-git-account-heading" text="Account" textClassName="text-xs" width="w-16" />
+        <LineBone id="settings-skeleton-git-account-heading" text="GitHub authentication" textClassName="text-xs" width="w-40" />
         <TextSkeleton
           id="settings-skeleton-git-account-status"
-          text="Sign in to store a GitHub account and set Git Credential Manager as Git's credential helper."
+          text="Changes apply immediately on this device to GitHub features and HTTPS remotes. SSH keeps using your keys."
           className="mt-2"
-          textClassName="text-sm"
-        />
-        <LineBone id="settings-skeleton-git-username-label" text="GitHub username" className="mt-3 mb-1" textClassName="text-xs" width="w-32" />
-        <ControlSkeleton id="settings-skeleton-git-username" />
-        <TextSkeleton
-          id="settings-skeleton-git-username-hint"
-          text="Leave this blank to use the GitHub account already open in the browser."
-          className="mt-1"
           textClassName="text-xs"
         />
+        <ControlSkeleton id="settings-skeleton-git-method" />
         <Bone id="settings-skeleton-git-sign-in" className="mt-3 h-8 w-40" />
       </section>
 

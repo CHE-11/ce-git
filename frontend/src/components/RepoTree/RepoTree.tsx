@@ -576,7 +576,7 @@ export function RepoTree({
             value={String(summary.unpublished)}
             valueClassName={summary.unpublished > 0 ? "text-violet-300" : undefined}
             pressed={activeFilter === "unpublished"}
-            title="Show repositories with no remote, excluding local-only repositories. Push creates a private GitHub repo when the GitHub CLI is available."
+            title="Show repositories with no remote, excluding local-only repositories. Push can create a private GitHub repo if your account has permission."
             onClick={() => toggleFilter("unpublished")}
           />
           <RepoTreeFilterStat

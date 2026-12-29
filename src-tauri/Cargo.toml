@@ -1,6 +1,6 @@
 [package]
 name = "ce-git"
-version = "1.0.111"
+version = "1.0.112"
 description = "Nested git client"
 authors = ["you"]
 edition = "2024"
@@ -15,7 +15,6 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 drag = "2.1.1"
 futures = "0.3"
-keyring = { version = "3.6.3", features = ["windows-native"] }
 portable-pty = "0.9.0"
 reqwest = { version = "0.12", features = ["json"] }
 base64 = "0.22"
@@ -29,7 +28,11 @@ tauri-plugin-store = "2"
 tauri-plugin-updater = "2"
 trash = "5"
 
+[target.'cfg(not(windows))'.dependencies]
+keyring = "4"
+
 [target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
 winreg = "0.55"
 windows = { version = "0.62", features = [
     "Win32_Foundation",

@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
 use serde::Deserialize;
 
@@ -921,34 +920,107 @@ pub fn publish_repo(path: &Path, options: &PublishOptions) -> Outcome {
         return Outcome::Failed("Homepage must be an http or https URL".into());
     }
 
-    let source = path.to_string_lossy().into_owned();
-    let mut args = vec![
-        "repo".to_string(),
-        "create".to_string(),
-        name.to_string(),
-        "--source".to_string(),
-        source,
-        "--remote".to_string(),
-        "origin".to_string(),
-        "--push".to_string(),
-        format!("--{visibility}"),
-    ];
+    let session = match super::github::github_session() {
+        Ok(session) => session,
+        Err(error) => return Outcome::Failed(error),
+    };
+    let (endpoint, mut body, full_name) =
+        match create_repo_request(&session.account, name, visibility) {
+            Ok(request) => request,
+            Err(error) => return Outcome::Failed(error),
+        };
     if !description.is_empty() {
-        args.push("--description".into());
-        args.push(description.to_string());
+        body["description"] = description.into();
     }
     if !homepage.is_empty() {
-        args.push("--homepage".into());
-        args.push(homepage.to_string());
+        body["homepage"] = homepage.into();
     }
-
-    match run_gh(path, &args) {
+    let reply = match tauri::async_runtime::block_on(session.request(
+        reqwest::Method::POST,
+        &endpoint,
+        Some(&body),
+        "Could not create the GitHub repository",
+    )) {
+        Ok(reply) => reply,
+        Err(error) => return Outcome::Failed(error),
+    };
+    if !matches_created_repo(&reply, &full_name, visibility) {
+        return Outcome::Failed("GitHub reported success but the repository name or visibility could not be confirmed. Check GitHub before retrying. No commits were pushed.".into());
+    }
+    let url = format!("https://github.com/{full_name}.git");
+    if let Err(error) = git(path, &["remote", "add", "origin", &url]) {
+        return Outcome::Failed(format!(
+            "Created {full_name} on GitHub but could not add origin. {error}"
+        ));
+    }
+    match git(path, &["push", "-u", "origin", "HEAD"]) {
         Ok(_) => Outcome::Ok(format!(
-            "Created {visibility} GitHub repo {name} and pushed {}",
+            "Created {visibility} GitHub repo {full_name} and pushed {}",
             head.name
         )),
-        Err(error) => Outcome::Failed(error),
+        Err(error) => Outcome::Failed(format!(
+            "Created {full_name} and added origin. Check write access and retry Push. {error}"
+        )),
     }
+}
+
+fn create_repo_request(
+    account: &str,
+    name: &str,
+    visibility: &str,
+) -> Result<(String, serde_json::Value, String), String> {
+    let (owner, repo) = name.split_once('/').unwrap_or((account, name));
+    let mut body = serde_json::json!({ "name": repo });
+    let endpoint = if owner.eq_ignore_ascii_case(account) {
+        if visibility == "internal" {
+            return Err(
+                "For internal visibility, enter an organization and repository as owner/name."
+                    .into(),
+            );
+        }
+        body["private"] = (visibility == "private").into();
+        "/user/repos".to_string()
+    } else {
+        body["visibility"] = visibility.into();
+        format!("/orgs/{owner}/repos")
+    };
+    Ok((endpoint, body, format!("{owner}/{repo}")))
+}
+
+fn matches_created_repo(reply: &str, name: &str, visibility: &str) -> bool {
+    let Ok(repo) = serde_json::from_str::<serde_json::Value>(reply) else {
+        return false;
+    };
+    repo["full_name"]
+        .as_str()
+        .is_some_and(|value| value.eq_ignore_ascii_case(name))
+        && repo["visibility"] == visibility
+}
+
+#[test]
+fn publishing_targets_the_selected_owner_and_checks_visibility_before_push() {
+    let (path, body, name) = create_repo_request("alice", "demo", "private").unwrap();
+    assert_eq!(path, "/user/repos");
+    assert_eq!(body, serde_json::json!({"name":"demo", "private":true}));
+    assert_eq!(name, "alice/demo");
+    assert_eq!(
+        create_repo_request("alice", "Alice/demo", "public")
+            .unwrap()
+            .0,
+        "/user/repos"
+    );
+    assert!(create_repo_request("alice", "demo", "internal").is_err());
+    let (path, body, _) = create_repo_request("alice", "acme/demo", "internal").unwrap();
+    assert_eq!(path, "/orgs/acme/repos");
+    assert_eq!(
+        body,
+        serde_json::json!({"name":"demo", "visibility":"internal"})
+    );
+    let reply = r#"{"full_name":"Alice/demo","visibility":"private"}"#;
+    assert!(matches_created_repo(reply, &name, "private"));
+    assert!(!matches_created_repo(reply, &name, "public"));
+    assert!(!matches_created_repo(reply, "bob/demo", "private"));
+    assert!(!matches_created_repo("{}", &name, "private"));
 }
 
 fn github_name_from_folder(name: &str) -> String {
@@ -1025,22 +1097,27 @@ fn is_http_url(value: &str) -> bool {
     }
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Deserialize, serde::Serialize)]
+#[serde(rename_all(serialize = "camelCase"))]
 pub struct ActionRun {
-    #[serde(default)]
+    #[serde(skip_deserializing)]
     repository: String,
+    #[serde(rename(deserialize = "id"))]
     database_id: u64,
+    #[serde(rename(deserialize = "html_url"))]
     url: String,
     updated_at: String,
+    #[serde(rename(deserialize = "run_started_at"))]
     started_at: Option<String>,
     #[serde(skip_deserializing)]
     tag: Option<String>,
     #[serde(skip_deserializing)]
     tags: Vec<String>,
     head_sha: String,
-    workflow_name: String,
+    #[serde(rename(deserialize = "name"))]
+    workflow_name: Option<String>,
     display_title: String,
+    #[serde(rename(deserialize = "run_number"))]
     number: u64,
     status: String,
     conclusion: Option<String>,
@@ -1049,124 +1126,87 @@ pub struct ActionRun {
     created_at: String,
 }
 
+#[derive(Deserialize)]
+struct WorkflowRuns {
+    workflow_runs: Vec<ActionRun>,
+}
+
 pub fn action_runs(path: &Path) -> Result<Vec<ActionRun>, String> {
-    // The directory may have disappeared since discovery, e.g. after a checkout.
     if !super::discover::has_github_workflows(path) {
         return Ok(Vec::new());
     }
-    let remote = super::pull_request::repo_remote(path)?;
-    let args = [
-        "run".into(),
-        "list".into(),
-        "-R".into(),
-        remote.full_name(),
-        "--limit".into(),
-        "10".into(),
-        "--json".into(),
-        concat!(
-            "databaseId,workflowName,displayTitle,number,status,conclusion,",
-            "headBranch,headSha,event,createdAt,startedAt,updatedAt,url"
-        )
-        .into(),
-    ];
-    let output = run_gh(path, &args)?;
-    let repository = remote.full_name();
-    let mut runs = parse_action_runs(&output, &repository)?;
-    if !runs.is_empty() {
-        let args = [
-            "api".into(),
-            "--paginate".into(),
-            format!("repos/{repository}/tags?per_page=100"),
-            "--jq".into(),
-            ".[] | [.commit.sha, .name] | @tsv".into(),
-        ];
-        match run_gh(path, &args) {
-            Ok(tags) => attach_action_tags(&mut runs, &String::from_utf8_lossy(&tags)),
-            Err(error) => eprintln!("Failed to retrieve tags for {repository}: {error}"),
+    let repository = super::pull_request::repo_remote(path)?.full_name();
+    let session = super::github::github_session()?;
+    tauri::async_runtime::block_on(async {
+        let response: WorkflowRuns = session
+            .get_json(
+                &format!("/repos/{repository}/actions/runs?per_page=10"),
+                "Could not list GitHub Actions runs",
+            )
+            .await?;
+        let mut runs = response.workflow_runs;
+        for run in &mut runs {
+            run.repository = repository.clone();
         }
-    }
-    Ok(runs)
+        runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        // Tags are optional. Missing Contents permission should not hide runs.
+        if !runs.is_empty() {
+            if let Ok((tags, _)) = session
+                .get_pages(
+                    &format!("/repos/{repository}/tags"),
+                    100,
+                    "Could not list GitHub tags",
+                )
+                .await
+            {
+                attach_action_tags(&mut runs, &tags);
+            }
+        }
+        Ok(runs)
+    })
 }
 
-fn attach_action_tags(runs: &mut [ActionRun], tags: &str) {
-    // Keep API order so the first matching tag is the primary one.
-    for (sha, tag) in tags.lines().filter_map(|line| line.split_once('\t')) {
+fn attach_action_tags(runs: &mut [ActionRun], tags: &[serde_json::Value]) {
+    for tag in tags {
+        let (Some(sha), Some(name)) = (tag["commit"]["sha"].as_str(), tag["name"].as_str()) else {
+            continue;
+        };
         for run in runs.iter_mut().filter(|run| run.head_sha == sha) {
-            run.tag.get_or_insert_with(|| tag.to_owned());
-            run.tags.push(tag.to_owned());
+            run.tag.get_or_insert_with(|| name.to_owned());
+            run.tags.push(name.to_owned());
         }
     }
-}
-
-fn parse_action_runs(output: &[u8], repository: &str) -> Result<Vec<ActionRun>, String> {
-    let mut runs: Vec<ActionRun> = serde_json::from_slice(output)
-        .map_err(|error| format!("Invalid GitHub Actions response: {error}"))?;
-    for run in &mut runs {
-        run.repository = repository.to_owned();
-    }
-    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
-    Ok(runs)
 }
 
 #[test]
-fn actions_history_tags_and_sorts_runs() {
-    let run = |id, date| serde_json::json!({
-        "databaseId": id, "workflowName": "CI", "displayTitle": "Check",
-        "number": id, "status": "in_progress", "conclusion": null,
-        "headBranch": "main", "headSha": "abc1234", "event": "push",
-        "createdAt": date, "updatedAt": date, "url": "https://github.com/org/repo"
-    });
-    let data = [
-        run(1, "2026-01-01T00:00:00Z"),
-        run(2, "2026-01-02T00:00:00Z"),
-    ];
-    let json = serde_json::to_vec(&data).unwrap();
-    let mut runs = parse_action_runs(&json, "org/repo").unwrap();
-    assert_eq!(runs.len(), 2);
-    assert_eq!(runs[0].database_id, 2);
-    assert!(runs.iter().all(|run| run.repository == "org/repo"));
-    assert!(runs[0].tag.is_none() && runs[0].tags.is_empty());
-    attach_action_tags(&mut runs, "abc\twrong\nabc1234\tv2\r\nabc1234\tstable\n");
-    for run in &runs {
-        assert_eq!(run.tag.as_deref(), Some("v2"));
-        assert_eq!(run.tags, ["v2", "stable"]);
-    }
-    assert!(parse_action_runs(b"[]", "org/repo").unwrap().is_empty());
+fn rest_actions_keep_the_frontend_contract_and_tag_order() {
+    let reply = serde_json::json!({"workflow_runs": [{
+        "id": 2, "name": "CI", "display_title": "Check",
+        "run_number": 1, "status": "in_progress", "conclusion": null,
+        "head_branch": "main", "head_sha": "abc1234", "event": "push",
+        "created_at": "today", "updated_at": "today", "run_started_at": "now",
+        "html_url": "https://github.com/org/repo/actions/runs/2"
+    }]});
+    let mut page: WorkflowRuns = serde_json::from_value(reply).unwrap();
+    let tag = |sha, name| serde_json::json!({"commit":{"sha":sha},"name":name});
+    attach_action_tags(
+        &mut page.workflow_runs,
+        &[
+            tag("abc", "wrong"),
+            tag("abc1234", "v2"),
+            tag("abc1234", "stable"),
+        ],
+    );
+    let run = serde_json::to_value(&page.workflow_runs[0]).unwrap();
+    assert_eq!(run["databaseId"], 2);
+    assert_eq!(run["workflowName"], "CI");
+    assert_eq!(run["number"], 1);
+    assert_eq!(run["startedAt"], "now");
+    assert_eq!(run["tag"], "v2");
+    assert_eq!(run["tags"], serde_json::json!(["v2", "stable"]));
 }
 
-fn run_gh(path: &Path, args: &[String]) -> Result<Vec<u8>, String> {
-    let program = gh_executable().ok_or_else(|| {
-        "GitHub CLI (gh) was not found. Install it from https://cli.github.com and try again."
-            .to_string()
-    })?;
-    let mut command = Command::new(&program);
-    command
-        .args(args)
-        .current_dir(path)
-        .env("GH_PROMPT_DISABLED", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
-
-    match command.output() {
-        Ok(output) if output.status.success() => Ok(output.stdout),
-        Ok(output) if output.stderr.is_empty() && output.stdout.is_empty() => {
-            Err(format!("GitHub CLI exited with {}", output.status))
-        }
-        Ok(output) => Err(gh_failure(&output)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err(format!("GitHub CLI was not found at {}", program.display()))
-        }
-        Err(error) => Err(format!("Failed to start GitHub CLI: {error}")),
-    }
-}
-
-fn gh_executable() -> Option<PathBuf> {
+pub(super) fn gh_executable() -> Option<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(path) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&path));
@@ -1192,7 +1232,7 @@ fn find_gh_in(dirs: impl IntoIterator<Item = PathBuf>) -> Option<PathBuf> {
     } else {
         &["gh"]
     };
-    for dir in dirs {
+    for dir in dirs.into_iter().filter(|dir| dir.is_absolute()) {
         for name in NAMES {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -1256,49 +1296,6 @@ fn expand_percent_env(value: &str) -> String {
     expanded
 }
 
-const GH_AUTH_HINT: &str =
-    "Not logged in to GitHub CLI. Run gh auth login in a terminal, then try again.";
-
-fn gh_failure(output: &Output) -> String {
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = if stderr.trim().is_empty() {
-        stdout.trim()
-    } else {
-        stderr.trim()
-    };
-    explain_gh_failure(detail)
-}
-
-fn explain_gh_failure(detail: &str) -> String {
-    if detail.is_empty() {
-        return "GitHub CLI could not create the repository".to_string();
-    }
-    if github_cli_needs_auth(detail) {
-        return GH_AUTH_HINT.to_string();
-    }
-    detail.lines().next().unwrap_or(detail).to_string()
-}
-
-fn github_cli_needs_auth(detail: &str) -> bool {
-    let lower = detail.to_ascii_lowercase();
-    const MARKERS: &[&str] = &[
-        "gh auth login",
-        "gh auth refresh",
-        "not logged into",
-        "not logged in to",
-        "to get started with github cli",
-        "try authenticating",
-        "authentication required",
-        "requires authentication",
-        "to use github cli in automation",
-        "gh_token",
-        "http 401",
-        "bad credentials",
-    ];
-    MARKERS.iter().any(|marker| lower.contains(marker))
-}
-
 fn require_repo(path: &Path) -> Result<(), String> {
     if super::discover::is_repository(path) {
         Ok(())
@@ -1312,7 +1309,7 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{explain_gh_failure, find_gh_in, gh_executable, gh_failure, overwritten_files};
+    use super::{find_gh_in, gh_executable, overwritten_files};
 
     #[test]
     fn overwritten_files_reads_the_paths_git_refuses_to_merge() {
@@ -1352,69 +1349,5 @@ mod tests {
             found.is_some(),
             "gh.exe is installed but ce-git could not resolve it"
         );
-    }
-
-    #[test]
-    fn gh_auth_errors_become_a_sign_in_hint() {
-        let hint = "Not logged in to GitHub CLI. Run gh auth login in a terminal, then try again.";
-        assert_eq!(
-            explain_gh_failure(
-                "To use GitHub CLI in automation, set the GH_TOKEN environment variable."
-            ),
-            hint
-        );
-        assert_eq!(
-            explain_gh_failure(
-                "You are not logged into any GitHub hosts. Run gh auth login to authenticate."
-            ),
-            hint
-        );
-        assert_eq!(explain_gh_failure("not logged in to github.com"), hint);
-        assert_eq!(
-            explain_gh_failure(
-                "HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with: gh auth login"
-            ),
-            hint
-        );
-        assert_eq!(explain_gh_failure("error: authentication required"), hint);
-        assert_eq!(
-            explain_gh_failure("HTTP 401: Requires authentication (https://api.github.com/user)"),
-            hint
-        );
-    }
-
-    #[test]
-    fn gh_failures_keep_the_first_line_of_other_errors() {
-        assert_eq!(
-            explain_gh_failure(""),
-            "GitHub CLI could not create the repository"
-        );
-        assert_eq!(
-            explain_gh_failure("graphQL: Name already exists on this account\nmore detail"),
-            "graphQL: Name already exists on this account"
-        );
-    }
-
-    #[test]
-    fn gh_failure_prefers_stderr_and_still_detects_auth() {
-        let stderr = failed_output("", "HTTP 401: Bad credentials");
-        assert!(gh_failure(&stderr).contains("gh auth login"));
-        let stdout = failed_output("To use GitHub CLI in automation, set the GH_TOKEN.", "  ");
-        assert!(gh_failure(&stdout).contains("gh auth login"));
-        let named = failed_output("graphQL: Name already exists", "name taken\nsecond line");
-        assert_eq!(gh_failure(&named), "name taken");
-    }
-
-    fn failed_output(stdout: &str, stderr: &str) -> std::process::Output {
-        #[cfg(unix)]
-        use std::os::unix::process::ExitStatusExt;
-        #[cfg(windows)]
-        use std::os::windows::process::ExitStatusExt;
-
-        std::process::Output {
-            status: ExitStatusExt::from_raw(1),
-            stdout: stdout.as_bytes().to_vec(),
-            stderr: stderr.as_bytes().to_vec(),
-        }
     }
 }

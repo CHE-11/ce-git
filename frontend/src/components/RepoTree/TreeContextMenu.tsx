@@ -1,6 +1,6 @@
-import { CloudDownload, Copy, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2 } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, CloudDownload, Copy, FolderMinus, FolderSearch, FolderTree, History, Terminal, Text, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { TreeNode, UndoSummary } from "../../../../types/git";
+import type { RepoStatus, TreeNode, UndoSummary } from "../../../../types/git";
 import { fileManagerLabel } from "../../lib/changes";
 import { editorTargetTitle, editorsForMenu, gitignoreLabel, openInLabel, type EditorId } from "../../lib/editors";
 import { lastUndo } from "../../lib/git-client";
@@ -22,8 +22,9 @@ type TreeContextMenuProps = {
   onReveal: () => void;
   onCloseRoot: () => void;
   onDelete: () => void;
-  /** Upstream of the repo's current branch, such as `origin/main`. */
-  upstream: string | null;
+  status: RepoStatus | undefined;
+  onPull: () => void;
+  onPush: () => void;
   onMatchRemote: () => void;
   onUndo: () => void;
   onClose: () => void;
@@ -43,12 +44,18 @@ export function TreeContextMenu({
   onReveal,
   onCloseRoot,
   onDelete,
-  upstream,
+  status,
+  onPull,
+  onPush,
   onMatchRemote,
   onUndo,
   onClose,
 }: TreeContextMenuProps) {
   const isRepo = node.kind === "repo";
+  const upstream = status?.upstream;
+  const canPull = !actionsDisabled && status?.github != null && !status.error;
+  const canPush = canPull && status.github && !status.localOnly && !status.detached &&
+    status.hasCommits && (status.ahead > 0 || !upstream);
   const [undo, setUndo] = useState<UndoSummary | null>(null);
 
   useEffect(() => {
@@ -102,6 +109,28 @@ export function TreeContextMenu({
         />
       ) : null}
       {isRepo || isRoot ? <ContextMenuSeparator id="tree-context-separator-view-repo" /> : null}
+
+      {isRepo ? (
+        <>
+          <ContextMenuItem
+            id="tree-context-pull"
+            icon={<ArrowDownToLine id="tree-context-pull-glyph" aria-hidden="true" />}
+            label="Pull"
+            title="Pull the default branch from origin"
+            disabled={!canPull}
+            onClick={onPull}
+          />
+          <ContextMenuItem
+            id="tree-context-push"
+            icon={<ArrowUpToLine id="tree-context-push-glyph" aria-hidden="true" />}
+            label="Push"
+            title={upstream ? `Push commits to ${upstream}` : "Push this branch and set its upstream"}
+            disabled={!canPush}
+            onClick={onPush}
+          />
+          <ContextMenuSeparator id="tree-context-separator-sync" />
+        </>
+      ) : null}
 
       {editors.map((editor) => (
         <ContextMenuItem

@@ -2339,6 +2339,7 @@ export function useWorkspace() {
     pullSelected: () => runBatch("pull", selectedPaths),
     requestPullAll: () => requestPull(syncPaths),
     requestPullSelected: () => requestPull(selectedPaths),
+    requestPullRepo: (path: string) => requestPull([path]),
     openMergeInEditor,
     finishMerge,
     abortMerge,
@@ -2350,6 +2351,7 @@ export function useWorkspace() {
     confirmPull,
     requestPushAll: () => requestPush(syncPaths),
     requestPushSelected: () => requestPush(selectedPaths),
+    requestPushRepo: (path: string) => requestPush([path]),
     requestPushActive: () => {
       if (activePath) {
         requestPush([activePath]);

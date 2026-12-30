@@ -594,6 +594,8 @@ export function HomePage() {
           onRevealInExplorer={(path) => void workspace.revealInExplorer(path)}
           onCloseRoot={(path) => void workspace.closeRoot(path)}
           onDeleteFolder={(path) => void workspace.deleteFolder(path)}
+          onPull={workspace.requestPullRepo}
+          onPush={workspace.requestPushRepo}
           onMatchRemote={openMatchRemote}
           onUndoLast={(path) => void workspace.undoLast(path)}
           filter={treeFilter}

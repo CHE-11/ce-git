@@ -90,6 +90,7 @@ export function CommitBox({
         ? "The first commit or a merge commit can't be undone this way. Use Go back to this commit in the Commit Graph."
         : null;
   const locked = amending ? busy : !dirty || busy;
+  const showRisk = !collapsed && riskFiles.length > 0;
 
   const onClearCommit = () => {
     onChange("");
@@ -130,8 +131,8 @@ export function CommitBox({
         }
       }}
     >
-      {!collapsed && <CommitRiskNotice id="commit-risk" repo={repoPath} files={riskFiles} actions={riskActions} busy={busy} />}
-      <div id="commit-box-header" className={cn("flex items-center justify-between gap-2", !collapsed && "mb-1", !collapsed && riskFiles.length > 0 && "mt-2")}>
+      {showRisk && <CommitRiskNotice key={repoPath} id="commit-risk" repo={repoPath} files={riskFiles} actions={riskActions} busy={busy} />}
+      <div id="commit-box-header" className={cn("flex items-center justify-between gap-2", !collapsed && "mb-1", showRisk && "mt-2")}>
         <label id="commit-message-label" htmlFor="commit-message" className="block text-xs font-semibold tracking-wide text-zinc-500 uppercase">
           {amending ? "Last commit message" : "Commit message"}
         </label>

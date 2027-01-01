@@ -66,6 +66,7 @@ export interface WorktreeRemoval {
   branch: string;
   path: string;
   includeIgnored: boolean;
+  force: boolean;
 }
 
 export type BranchRef = Pick<RepoBranch, "kind" | "name">;

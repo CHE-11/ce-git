@@ -252,8 +252,12 @@ async fn remove_worktree(
     branch: String,
     path: String,
     include_ignored: bool,
+    force: bool,
 ) -> Result<Option<String>, String> {
-    spawn_git(move || git::remove_worktree(Path::new(&repo), &branch, &path, include_ignored)).await?
+    spawn_git(move || {
+        git::remove_worktree(Path::new(&repo), &branch, &path, include_ignored, force)
+    })
+    .await?
 }
 
 async fn spawn_git<T: Send + 'static>(

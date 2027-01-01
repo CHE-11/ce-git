@@ -111,6 +111,7 @@ pub fn remove_worktree(
     branch: &str,
     path: &str,
     include_ignored: bool,
+    force: bool,
 ) -> Result<Option<String>, String> {
     ensure_repo(repo)?;
     let branch_ref = format!("branch refs/heads/{}", clean_branch_name(branch)?);
@@ -157,17 +158,13 @@ pub fn remove_worktree(
     }
 
     let primary = Path::new(primary);
-    let result = git(
-        primary,
-        &[
-            "-c",
-            "core.longpaths=true",
-            "worktree",
-            "remove",
-            "--",
-            path,
-        ],
-    );
+    let mut args = vec!["-c", "core.longpaths=true", "worktree", "remove"];
+    if force {
+        // A second --force would also override a worktree lock.
+        args.push("--force");
+    }
+    args.extend(["--", path]);
+    let result = git(primary, &args);
     let Err(error) = result else {
         return Ok(None);
     };
@@ -182,6 +179,11 @@ pub fn remove_worktree(
         })
         .unwrap_or(true);
     if still_registered {
+        if !force && error.contains("contains modified or untracked files") {
+            return Err(
+                "This worktree has modified or untracked files. Save anything you want to keep, or select Force removal to discard them.".into(),
+            );
+        }
         return Err(error);
     }
     Ok(Some(format!(
@@ -713,31 +715,34 @@ mod tests {
         };
         let path = checkout_path("topic");
 
-        assert!(remove_worktree(&repo, "main", checkout_path("main"), true).is_err());
-        assert!(remove_worktree(&repo, "main", path, true).is_err());
+        assert!(remove_worktree(&repo, "main", checkout_path("main"), true, true).is_err());
+        assert!(remove_worktree(&repo, "main", path, true, true).is_err());
         fs::create_dir(linked.join("cache")).unwrap();
         fs::write(linked.join("cache/data"), "ignored").unwrap();
         assert!(
-            remove_worktree(&repo, "topic", path, false)
+            remove_worktree(&repo, "topic", path, false, false)
                 .unwrap_err()
                 .contains("ignored files")
         );
         assert!(linked.join("cache/data").is_file());
 
         fs::write(linked.join("untracked.txt"), "keep this file").unwrap();
-        assert!(remove_worktree(&repo, "topic", path, true).is_err());
+        assert!(remove_worktree(&repo, "topic", path, true, false).is_err());
         assert!(linked.join("untracked.txt").is_file());
         fs::remove_file(linked.join("untracked.txt")).unwrap();
 
         run_git(&repo, &["worktree", "lock", path]);
         assert!(
-            remove_worktree(&repo, "topic", path, true)
+            remove_worktree(&repo, "topic", path, true, true)
                 .unwrap_err()
                 .contains("locked")
         );
         run_git(&repo, &["worktree", "unlock", path]);
         // Starting from the worktree itself must also work, including on Windows.
-        assert_eq!(remove_worktree(&linked, "topic", path, true).unwrap(), None);
+        assert_eq!(
+            remove_worktree(&linked, "topic", path, true, false).unwrap(),
+            None
+        );
         assert!(!linked.exists());
         assert_eq!(git(&repo, &["rev-parse", "refs/heads/topic"]).unwrap(), tip);
         assert!(
@@ -746,6 +751,48 @@ mod tests {
                 .contains(path)
         );
 
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn force_remove_worktree_discards_local_changes_but_keeps_the_branch() {
+        let root = scratch("branch-worktree-force");
+        let repo = root.join("repo");
+        let linked = root.join("linked worktree");
+        init_repo(&repo);
+        commit_file(&repo, ".gitignore", "cache\n", "ignore cache");
+        run_git(
+            &repo,
+            &["worktree", "add", "-b", "topic", linked.to_str().unwrap()],
+        );
+        commit_file(&linked, "tracked.txt", "keep\n", "worktree commit");
+        let tip = git(&linked, &["rev-parse", "HEAD"]).unwrap();
+        let path = list_branches(&repo)
+            .unwrap()
+            .into_iter()
+            .find(|branch| branch.name == "topic")
+            .unwrap()
+            .worktree_path
+            .unwrap();
+
+        fs::write(linked.join("tracked.txt"), "edited").unwrap();
+        fs::write(linked.join("untracked.txt"), "untracked").unwrap();
+        assert!(remove_worktree(&repo, "topic", &path, false, false).is_err());
+        assert!(linked.join("untracked.txt").exists());
+
+        fs::write(linked.join("cache"), "ignored").unwrap();
+        assert!(
+            remove_worktree(&repo, "topic", &path, false, true)
+                .unwrap_err()
+                .contains("ignored files")
+        );
+        assert!(linked.join("cache").exists());
+        assert_eq!(
+            remove_worktree(&repo, "topic", &path, true, true).unwrap(),
+            None
+        );
+        assert!(!linked.exists());
+        assert_eq!(git(&repo, &["rev-parse", "refs/heads/topic"]).unwrap(), tip);
         let _ = fs::remove_dir_all(root);
     }
 
@@ -777,7 +824,7 @@ mod tests {
             .open(linked.join("cache"))
             .unwrap();
 
-        let result = remove_worktree(&repo, "topic", &path, true);
+        let result = remove_worktree(&repo, "topic", &path, true, false);
         assert!(linked.exists());
         let listing = git(&repo, &["worktree", "list", "--porcelain"]).unwrap();
         if listing.contains(&path) {

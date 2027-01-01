@@ -16,7 +16,7 @@ type Pending = { kind: "checkout" | "open-worktree" | "delete" | "remove-worktre
 
 type Deleting =
   | { kind: "branch"; branch: RepoBranch; step: "confirm" | "force"; remote: boolean }
-  | { kind: "worktree"; branch: RepoBranch; path: string; includeIgnored: boolean };
+  | { kind: "worktree"; branch: RepoBranch; path: string; includeIgnored: boolean; force: boolean };
 
 type BranchDialogProps = {
   repoPath: string;
@@ -172,7 +172,7 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
     setActionError(null);
     if (branch.linkedWorktree && branch.worktreePath) {
       setSelectedKey(branchKey(branch));
-      setDeleting({ kind: "worktree", branch, path: branch.worktreePath, includeIgnored: false });
+      setDeleting({ kind: "worktree", branch, path: branch.worktreePath, includeIgnored: true, force: false });
     } else if (!branch.current && !branch.worktreePath) {
       setDeleting({ kind: "branch", branch, step: "confirm", remote: false });
     }
@@ -187,7 +187,12 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
     setPending({ kind: deleting.kind === "worktree" ? "remove-worktree" : "delete", name: branch.name });
     try {
       if (deleting.kind === "worktree") {
-        const notice = await onRemoveWorktree({ branch: branch.name, path: deleting.path, includeIgnored: deleting.includeIgnored });
+        const notice = await onRemoveWorktree({
+          branch: branch.name,
+          path: deleting.path,
+          includeIgnored: deleting.includeIgnored,
+          force: deleting.force,
+        });
         setActionError(notice);
         if (pathEquals(repoPath, deleting.path)) {
           onClose();
@@ -344,17 +349,36 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
                   : `Delete branch ${deleting.branch.name}?`}
             </p>
             {deleting.kind === "worktree" ? (
-              <label id="branch-remove-worktree-ignored-label" htmlFor="branch-remove-worktree-ignored" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
-                <input
-                  id="branch-remove-worktree-ignored"
-                  type="checkbox"
-                  checked={deleting.includeIgnored}
-                  disabled={locked}
-                  onChange={(event) => setDeleting({ ...deleting, includeIgnored: event.target.checked })}
-                  className="accent-red-500"
-                />
-                Also remove ignored files
-              </label>
+              <>
+                <label id="branch-remove-worktree-ignored-label" htmlFor="branch-remove-worktree-ignored" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
+                  <input
+                    id="branch-remove-worktree-ignored"
+                    type="checkbox"
+                    checked={deleting.includeIgnored}
+                    disabled={locked}
+                    onChange={(event) => {
+                      setActionError(null);
+                      setDeleting({ ...deleting, includeIgnored: event.target.checked });
+                    }}
+                    className="accent-red-500"
+                  />
+                  Also remove ignored files
+                </label>
+                <label id="branch-remove-worktree-force-label" htmlFor="branch-remove-worktree-force" className="mt-2 flex items-start gap-2 text-sm text-red-300">
+                  <input
+                    id="branch-remove-worktree-force"
+                    type="checkbox"
+                    checked={deleting.force}
+                    disabled={locked}
+                    onChange={(event) => {
+                      setActionError(null);
+                      setDeleting({ ...deleting, force: event.target.checked });
+                    }}
+                    className="mt-1 accent-red-500"
+                  />
+                  Force removal and permanently discard uncommitted changes and untracked files
+                </label>
+              </>
             ) : deleting.branch.kind === "local" && deleting.branch.upstream ? (
               <label id="branch-delete-remote-label" htmlFor="branch-delete-remote" className="mt-2 flex items-center gap-2 text-sm text-zinc-300">
                 <input
@@ -382,7 +406,9 @@ export function BranchDialog({ repoPath, open, status, onCreatePr, busy, onClose
                 onClick={() => void runDelete()}
               >
                 <span id="branch-delete-confirm-label">
-                  {deleting.kind === "worktree" ? "Remove worktree" : deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
+                  {deleting.kind === "worktree"
+                    ? deleting.force ? "Force remove" : "Remove worktree"
+                    : deleting.branch.kind === "remote" ? "Delete from remote" : deleting.step === "force" ? "Force delete" : "Delete"}
                 </span>
               </Button>
             </div>

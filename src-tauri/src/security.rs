@@ -440,6 +440,66 @@ fn is_dotnet_name(name: &str) -> bool {
     lower.ends_with(".sln") || lower.ends_with(".csproj") || lower.ends_with(".fsproj")
 }
 
+/// Check changed paths at any depth, including files that no longer exist on disk.
+pub(crate) fn is_commit_risk_path(path: &str) -> bool {
+    // In addition to the scanner catalog, watch package sources and build automation.
+    const EXTRA_FILES: &[&str] = &[
+        "npm-shrinkwrap.json",
+        ".npmrc",
+        ".yarnrc",
+        ".pnpmfile.cjs",
+        "bun.lock",
+        "bun.lockb",
+        "bunfig.toml",
+        "deno.json",
+        "deno.jsonc",
+        "deno.lock",
+        "build.rs",
+        "rust-toolchain",
+        "rust-toolchain.toml",
+        "Pipfile.lock",
+        "requirements.in",
+        "setup.py",
+        "setup.cfg",
+        "go.sum",
+        "go.work",
+        "go.work.sum",
+        "Gemfile",
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+        "gradle-wrapper.properties",
+        "libs.versions.toml",
+        "Directory.Packages.props",
+        "NuGet.Config",
+        "packages.config",
+        "Package.swift",
+        "Package.resolved",
+        "Podfile",
+        "Podfile.lock",
+        "pubspec.yaml",
+        "pubspec.lock",
+        ".gitmodules",
+        ".gitlab-ci.yml",
+        "Dockerfile",
+    ];
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let parent = dir.rsplit('/').next().unwrap_or_default();
+    NAMED_FILES
+        .iter()
+        .chain(EXTRA_FILES)
+        .any(|file| name.eq_ignore_ascii_case(file))
+        || is_dotnet_name(name)
+        || (parent == ".cargo" && matches!(name, "config" | "config.toml"))
+        || ((parent == "requirements" || name.starts_with("requirements-"))
+            && (name.ends_with(".txt") || name.ends_with(".in")))
+        || (dir == ".github/workflows" && (name.ends_with(".yml") || name.ends_with(".yaml")))
+        || name.starts_with("dockerfile.")
+        || name.ends_with(".dockerfile")
+}
+
 fn builtin_command(repo: &Path, id: &str, severity: &str, detected: &[String]) -> String {
     let audit = audit_level(severity);
     let snyk = snyk_level(severity);
@@ -588,6 +648,35 @@ mod tests {
 
     fn action<'a>(plan: &'a super::SecurityPlan, id: &str) -> Option<&'a super::SecurityAction> {
         plan.actions.iter().find(|action| action.id == id)
+    }
+
+    #[test]
+    fn commit_risk_matches_specific_names_and_locations() {
+        for path in [
+            "package.json",
+            "frontend/pnpm-lock.yaml",
+            r"src-tauri\Cargo.TOML",
+            "crates/demo/.cargo/config.toml",
+            "src-tauri/build.rs",
+            "web/.npmrc",
+            "api/requirements-dev.txt",
+            "app/Client.csproj",
+            ".github/workflows/build.yml",
+            ".gitmodules",
+        ] {
+            assert!(super::is_commit_risk_path(path), "{path}");
+        }
+        for path in [
+            "src/main.rs",
+            "package.json.bak",
+            "docs/Cargo.lock.md",
+            "config.toml",
+            "docs/build.yml",
+            ".github/workflows/README.md",
+            "package.json/example.ts",
+        ] {
+            assert!(!super::is_commit_risk_path(path), "{path}");
+        }
     }
 
     #[test]

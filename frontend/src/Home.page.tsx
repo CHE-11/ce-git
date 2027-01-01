@@ -7,6 +7,9 @@ import { ActionConfirmDialog } from "./components/Dialogs/ActionConfirmDialog";
 import { ActionsDialog } from "./components/Dialogs/ActionsDialog";
 import { AdvancedSearchDialog } from "./components/Dialogs/AdvancedSearchDialog";
 import { AiCommitDialog } from "./components/Dialogs/AiCommitDialog";
+import { AiSecurityReviewDialog, type ReviewState } from "./components/Dialogs/AiSecurityReviewDialog";
+import type { CommitRiskActions } from "./components/CommitRiskNotice";
+import { Button } from "./components/Button";
 import { SettingsDialog, type SettingsTab } from "./components/Dialogs/Settings/SettingsDialog";
 import { UpdateDialog } from "./components/Dialogs/UpdateDialog";
 import { CloneGistDialog } from "./components/Dialogs/CloneGistDialog";
@@ -28,10 +31,11 @@ import { RepoTree } from "./components/RepoTree/RepoTree";
 import { useDevFeedback } from "./lib/dev-feedback";
 import { fileOpenMode, openInLabel, editorById } from "./lib/editors";
 import { withDefaultPrompts } from "./lib/commit-prompts";
+import { reviewSecurityChanges } from "./lib/git-client";
 import { pullRequestAvailability } from "./lib/pull-requests";
 import { useAppUpdate } from "./lib/use-app-update";
 import { useWorkspace } from "./lib/use-workspace";
-import { pathEquals, type RepoTreeFilter } from "./lib/tree";
+import { messageOf, pathEquals, type RepoTreeFilter } from "./lib/tree";
 import { ActivityLog } from "./components/ActivityPanel/ActivityLog";
 import { CommandItem, CommandPalette } from "./components/CommandPalette/CommandPalette";
 import { StatusBar } from "./components/StatusBar/StatusBar";
@@ -49,6 +53,8 @@ export function HomePage() {
   const [commandsOpen, setCommandsOpen] = useState(false);
   const [graphOpen, setGraphOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
+  const [securityReview, setSecurityReview] = useState<ReviewState | null>(null);
+  const [fileFocus, setFileFocus] = useState<{ repo: string; path: string } | null>(null);
   const [securityPlanToken, setSecurityPlanToken] = useState(0);
   const [terminalReady, setTerminalReady] = useState(false);
   const [prsOpen, setPrsOpen] = useState(false);
@@ -66,6 +72,7 @@ export function HomePage() {
     document.title = import.meta.env.DEV ? "ce-git (DEV MODE)" : "ce-git";
   }, []);
 
+  const aiCommitVisible = workspace.aiOpen && !securityReview && !settingsTab;
   useDevFeedback({
     rootPaths: workspace.rootPaths,
     repoCount: workspace.repos.length,
@@ -96,7 +103,8 @@ export function HomePage() {
       createPullRequest: createPrRepo,
       explorer: explorerPath,
       branch: createPr ? null : branchRepo,
-      aiReview: workspace.aiOpen,
+      aiReview: aiCommitVisible,
+      securityReview: !securityReview ? null : securityReview.error ? "error" : securityReview.result ? "ready" : "loading",
       pullConfirm: workspace.pullDialogOpen && workspace.pullPaths !== null,
       pushConfirm: workspace.pushDialogOpen && workspace.pushPaths !== null,
       clearCommits: pendingAction === "clear",
@@ -141,6 +149,32 @@ export function HomePage() {
   }, [workspace.selectedPaths, workspace.clearSelection]);
 
   const busy = workspace.busyAction !== null;
+  const riskActions: CommitRiskActions = {
+    openFile(repo, path) {
+      if (workspace.aiOpen) {
+        workspace.setAiOpen(false);
+        setExplorerPath(null);
+        setGraphOpen(false);
+        setPrsOpen(false);
+        setSecurityOpen(false);
+        setTerminalReady(false);
+        if (workspace.activePath !== repo) workspace.selectRepo(repo, "replace");
+      }
+      setFileFocus({ repo, path });
+    },
+    async review(repo, files) {
+      if (securityReview && !securityReview.error) return;
+      const request = { repo, files };
+      setSecurityReview(request);
+      try {
+        const result = await reviewSecurityChanges(repo, files);
+        setSecurityReview((current) => current === request ? { ...request, result } : current);
+      } catch (caught) {
+        setSecurityReview((current) => current === request ? { ...request, error: messageOf(caught) } : current);
+      }
+    },
+  };
+
   const openBranches = (path: string) => {
     if (busy) {
       return;
@@ -553,6 +587,13 @@ export function HomePage() {
           onPushAll={workspace.requestPushAll}
         />
       </WindowBar>
+      {!workspace.aiOpen && workspace.drafts.length > 0 && (
+        <div id="ai-drafts-paused" className="flex justify-end border-b border-zinc-800 bg-zinc-900 px-3 py-1">
+          <Button id="ai-drafts-return" size="sm" disabled={busy} onClick={() => workspace.setAiOpen(true)}>
+            Return to AI commit messages
+          </Button>
+        </div>
+      )}
       {workspace.error ? (
         <p id="app-error" className="border-b border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-300">
           {workspace.error}
@@ -632,6 +673,9 @@ export function HomePage() {
         ) : (
         <RepoDetail
           path={workspace.activePath}
+          riskActions={riskActions}
+          focusPath={fileFocus?.repo === workspace.activePath ? fileFocus.path : null}
+          onFocusHandled={() => setFileFocus(null)}
           status={workspace.activeStatus}
           diff={workspace.diff}
           diffLoading={workspace.diffLoading}
@@ -917,8 +961,20 @@ export function HomePage() {
         }}
       />
 
+      {securityReview && (
+        <AiSecurityReviewDialog
+          review={securityReview}
+          onClose={() => setSecurityReview(null)}
+          onRetry={() => riskActions.review(securityReview.repo, securityReview.files)}
+          onSettings={() => {
+            setSecurityReview(null);
+            setSettingsTab("ai");
+          }}
+        />
+      )}
       <AiCommitDialog
-        open={workspace.aiOpen}
+        open={aiCommitVisible}
+        riskActions={riskActions}
         drafts={workspace.drafts}
         generating={workspace.generating}
         busy={busy}

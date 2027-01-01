@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
@@ -67,6 +68,35 @@ pub(crate) fn git_output(dir: &Path, args: &[&str]) -> Result<GitOutput, String>
 pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let stdout = git_stdout(dir, args)?;
     Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+/// Bound local history previews even on the first push of a large repository.
+pub(super) fn git_prefix(
+    dir: &Path,
+    args: &[&str],
+    limit: usize,
+) -> Result<(String, bool), String> {
+    let mut child = prepare(dir, args)?
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| map_start_error(error, dir))?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped git output")
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes);
+    let cut = bytes.len() > limit;
+    if cut || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|error| error.to_string())?;
+    if read.is_err() || (!cut && !status.success()) {
+        return Err("Could not read outgoing changes.".into());
+    }
+    bytes.truncate(limit);
+    Ok((String::from_utf8_lossy(&bytes).into_owned(), cut))
 }
 
 /// Stdout bytes, so a binary patch is not damaged by a text conversion.

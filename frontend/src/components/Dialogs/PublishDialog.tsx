@@ -2,7 +2,9 @@ import { useState } from "react";
 import type { GistPublishOptions, PublishOptions, PublishRequest, RepoVisibility } from "../../../../types/git";
 import { openInTerminal } from "../../lib/git-client";
 import { messageOf } from "../../lib/tree";
+import { usePushReview } from "../../lib/use-push-review";
 import { Button } from "../Button";
+import { PushRiskNotice } from "../PushRiskNotice";
 import { Dialog } from "./Dialog";
 
 const fieldClass =
@@ -77,6 +79,7 @@ export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: 
   const [openingTerminal, setOpeningTerminal] = useState(false);
   const [loginHint, setLoginHint] = useState<string | null>(null);
   const [sessionRepo, setSessionRepo] = useState<string | null>(null);
+  const review = usePushReview(open ? [repoPath] : []);
 
   if (open && sessionRepo !== repoName) {
     setSessionRepo(repoName);
@@ -103,6 +106,7 @@ export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: 
   };
 
   const publish = async () => {
+    if (review.checking || publishing) return;
     if (destination === "gist") {
       const problem = validateGist(description);
       if (problem) {
@@ -416,6 +420,7 @@ export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: 
             ) : null}
           </div>
         ) : null}
+        <PushRiskNotice id="publish-risk" review={review} />
         <div id="publish-actions" className="mt-4 flex justify-end gap-2">
           <Button id="publish-cancel" variant="ghost" onClick={requestClose} disabled={publishing}>
             <span id="publish-cancel-label">Cancel</span>
@@ -424,7 +429,7 @@ export function PublishDialog({ open, repoName, repoPath, onClose, onPublish }: 
             id="publish-submit"
             variant="primary"
             type="submit"
-            disabled={publishing || (destination === "repository" && name.trim().length === 0)}
+            disabled={publishing || review.checking || (destination === "repository" && name.trim().length === 0)}
           >
             <span id="publish-submit-label">{publishing ? "Publishing…" : "Publish"}</span>
           </Button>

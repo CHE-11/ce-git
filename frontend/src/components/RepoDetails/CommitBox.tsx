@@ -1,12 +1,17 @@
 import { ChevronDown, EraserIcon, Sparkles, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { Button } from "../Button";
+import { CommitRiskNotice, type CommitRiskActions } from "../CommitRiskNotice";
 import { ActionConfirmDialog } from "../Dialogs/ActionConfirmDialog";
-import type { AiPrompts, LastCommit } from "../../../../types/git";
+import { cn } from "../../lib/cn";
+import type { AiPrompts, LastCommit, RiskFile } from "../../../../types/git";
 
 type CommitBoxProps = {
   message: string;
   description: string;
+  repoPath: string;
+  riskFiles: RiskFile[];
+  riskActions: CommitRiskActions;
   prompts: AiPrompts;
   selectedPrompt: number;
   dirty: boolean;
@@ -42,6 +47,9 @@ function firstLine(message: string) {
 export function CommitBox({
   message,
   description,
+  repoPath,
+  riskFiles,
+  riskActions,
   prompts,
   selectedPrompt,
   dirty,
@@ -122,7 +130,8 @@ export function CommitBox({
         }
       }}
     >
-      <div id="commit-box-header" className={`flex items-center justify-between gap-2 ${collapsed ? "" : "mb-1"}`}>
+      {!collapsed && <CommitRiskNotice id="commit-risk" repo={repoPath} files={riskFiles} actions={riskActions} busy={busy} />}
+      <div id="commit-box-header" className={cn("flex items-center justify-between gap-2", !collapsed && "mb-1", !collapsed && riskFiles.length > 0 && "mt-2")}>
         <label id="commit-message-label" htmlFor="commit-message" className="block text-xs font-semibold tracking-wide text-zinc-500 uppercase">
           {amending ? "Last commit message" : "Commit message"}
         </label>
@@ -160,6 +169,7 @@ export function CommitBox({
       <div id="commit-box-body">
       <textarea
         id="commit-message"
+        aria-describedby={riskFiles.length ? "commit-risk-content" : undefined}
         value={message}
         onChange={(event) => onChange(event.target.value)}
         placeholder={amending ? "Message for the last commit" : draftable ? "type: summary" : "Working tree clean"}

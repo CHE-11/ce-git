@@ -123,6 +123,7 @@ pub struct AppSettings {
     pub menu_editors: Vec<String>,
     pub model: String,
     pub thinking: String,
+    pub security_review: SecurityReviewSettings,
     pub prompts: Vec<String>,
     pub folder_ignore: String,
     pub security_disabled: Vec<String>,
@@ -131,6 +132,29 @@ pub struct AppSettings {
     pub security_script_dir: String,
     pub security_commands: Vec<SecurityCommand>,
     pub open_in_commands: Vec<OpenInCommand>,
+}
+
+/// Each empty value follows the corresponding general AI setting.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", from = "JsonValue")]
+pub struct SecurityReviewSettings {
+    pub model: String,
+    pub thinking: String,
+}
+
+impl From<JsonValue> for SecurityReviewSettings {
+    fn from(value: JsonValue) -> Self {
+        let model = value["model"].as_str().unwrap_or_default().trim();
+        let thinking = value["thinking"].as_str().unwrap_or_default().trim();
+        Self {
+            model: model.into(),
+            thinking: if THINKING_MODES.contains(&thinking) {
+                thinking.into()
+            } else {
+                String::new()
+            },
+        }
+    }
 }
 
 /// A named custom Open In entry. `command` is the command line, with `{path}` for the target.
@@ -213,6 +237,7 @@ struct PortableFile {
     menu_editors: Vec<String>,
     model: String,
     thinking: String,
+    security_review: SecurityReviewSettings,
     prompts: Vec<String>,
     folder_ignore: String,
     security_disabled: Vec<String>,
@@ -249,6 +274,7 @@ impl Default for PortableFile {
             menu_editors: crate::editor::default_menu_editors(),
             model: String::new(),
             thinking: DEFAULT_THINKING.to_string(),
+            security_review: SecurityReviewSettings::default(),
             prompts: vec![String::new(); 3],
             folder_ignore: String::new(),
             security_disabled: Vec::new(),
@@ -488,64 +514,32 @@ pub fn patch_app_settings(app: &AppHandle, mut patch: AppSettingsPatch) -> Resul
     })
 }
 
-pub fn write_shared_ai(
+pub fn write_ai(
     app: &AppHandle,
     model: &str,
     thinking: &str,
-    prompts: &[String],
-) -> Result<bool, String> {
+    security_review: SecurityReviewSettings,
+    prompts: Vec<String>,
+) -> Result<(), String> {
     with_settings_lock(|| {
-        let folder = read_pointer(app)?;
-        if folder.is_empty() {
-            return Ok(false);
+        let loaded = load_locked(app)?;
+        if let Some(warning) = loaded.warning {
+            return Err(format!("Couldn't save AI settings. {warning}"));
         }
-        let path = settings_path(&folder);
-        if !path.is_file() {
-            return Err(format!(
-                "Couldn't save AI settings. Settings file not found: {}",
-                path.display()
-            ));
-        }
-        let mut file = read_portable_file(&path)?.normalize();
+        let mut file = loaded.file;
         let model = model.trim();
         if !model.is_empty() {
             file.model = model.to_string();
         }
         file.thinking = normalize_thinking(thinking);
-        file.prompts = normalize_prompts(prompts.to_vec());
-        write_portable_file(&path, &file)?;
-        Ok(true)
-    })
-}
-
-pub fn shared_string(app: &AppHandle, name: &str) -> Option<Option<String>> {
-    with_settings_lock(|| {
-        let folder = read_pointer(app)?;
-        if folder.is_empty() {
-            return Ok(None);
-        }
-        let path = settings_path(&folder);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let file = read_portable_file(&path)?.normalize();
-        let value = match name {
-            "model" => file.model,
-            "thinking" => file.thinking,
-            "prompt1" => file.prompts.first().cloned().unwrap_or_default(),
-            "prompt2" => file.prompts.get(1).cloned().unwrap_or_default(),
-            "prompt3" => file.prompts.get(2).cloned().unwrap_or_default(),
-            _ => return Ok(None),
-        };
-        let value = value.trim().to_string();
-        if value.is_empty() {
-            Ok(Some(None))
+        file.security_review = security_review;
+        file.prompts = normalize_prompts(prompts);
+        if loaded.shared {
+            write_portable_file(&settings_path(&loaded.folder), &file)
         } else {
-            Ok(Some(Some(value)))
+            write_local_ai(app, &file)
         }
     })
-    .ok()
-    .flatten()
 }
 
 fn with_settings_lock<T>(body: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -652,6 +646,7 @@ fn view_of(loaded: &Loaded) -> AppSettings {
         menu_editors: file.menu_editors.clone(),
         model: file.model.clone(),
         thinking: file.thinking.clone(),
+        security_review: file.security_review.clone(),
         prompts: file.prompts.clone(),
         folder_ignore: file.folder_ignore.clone(),
         security_disabled: file.security_disabled.clone(),
@@ -702,6 +697,7 @@ fn read_local(app: &AppHandle) -> Result<PortableFile, String> {
         last_opened_repo: json_string(settings.get("lastOpenedRepo")).unwrap_or_default(),
         model: json_string(ai.get("model")).unwrap_or_default(),
         thinking: json_string(ai.get("thinking")).unwrap_or_else(|| DEFAULT_THINKING.to_string()),
+        security_review: ai.get("securityReview").unwrap_or_default().into(),
         prompts: PROMPT_KEYS
             .map(|key| json_string(ai.get(key)).unwrap_or_default())
             .to_vec(),
@@ -846,6 +842,7 @@ fn write_local_ai(app: &AppHandle, file: &PortableFile) -> Result<(), String> {
         store.set("model", file.model.trim());
     }
     store.set("thinking", normalize_thinking(&file.thinking));
+    store.set("securityReview", json!(&file.security_review));
     for (index, key) in PROMPT_KEYS.iter().enumerate() {
         let value = file
             .prompts
@@ -1466,6 +1463,21 @@ mod tests {
     }
 
     #[test]
+    fn invalid_review_preferences_preserve_the_other_settings() {
+        let file: PortableFile = serde_json::from_str(
+            r#"{"model":"main","securityReview":{"model":"review","thinking":"retired"}}"#,
+        )
+        .unwrap();
+        assert_eq!(file.model, "main");
+        assert_eq!(file.security_review.model, "review");
+        assert_eq!(file.security_review.thinking, "");
+        let file: PortableFile =
+            serde_json::from_str(r#"{"securityReview":false,"thinking":"medium"}"#).unwrap();
+        assert_eq!(file.thinking, "medium");
+        assert_eq!(file.security_review, super::SecurityReviewSettings::default());
+    }
+
+    #[test]
     fn partial_settings_round_trip_through_the_file() {
         let directory = std::env::temp_dir().join(format!(
             "ce-git-settings-{}",
@@ -1487,6 +1499,7 @@ mod tests {
         assert_eq!(loaded.font_zoom, 130);
         assert_eq!(loaded.commit_verbosity, "quick");
         assert_eq!(loaded.prompts.len(), 3);
+        assert_eq!(loaded.security_review, super::SecurityReviewSettings::default());
         assert_eq!(loaded.theme, "zinc");
         assert_eq!(loaded.color_mode, "dark");
         assert_eq!(loaded.toolbar_labels, false);
@@ -1516,6 +1529,8 @@ mod tests {
 
         let mut next = loaded;
         next.model = "gpt-test".into();
+        next.security_review.model = "review-model".into();
+        next.security_review.thinking = "high".into();
         next.theme = "nord".into();
         next.color_mode = "light".into();
         next.toolbar_labels = true;
@@ -1531,6 +1546,7 @@ mod tests {
         write_portable_file(&path, &next).unwrap();
         let saved: PortableFile = super::read_portable_file(&path).unwrap().normalize();
         assert_eq!(saved.model, "gpt-test");
+        assert_eq!(saved.security_review, next.security_review);
         assert_eq!(saved.root_paths, vec![r"\\server\share\repos"]);
         assert_eq!(saved.theme, "nord");
         assert_eq!(saved.color_mode, "light");

@@ -13,12 +13,12 @@ type DialogProps = {
   headerActions?: ReactNode;
 };
 
-function isTypingTarget(target: EventTarget | null) {
+function handlesEnter(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "SUMMARY" || target.isContentEditable;
 }
 
 export function Dialog({ id, title, open, onClose, onEnter, children, panelClassName, bodyClassName, headerActions }: DialogProps) {
@@ -37,7 +37,7 @@ export function Dialog({ id, title, open, onClose, onEnter, children, panelClass
       if (!onEnter || event.key !== "Enter" || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) {
         return;
       }
-      if (isTypingTarget(event.target)) {
+      if (handlesEnter(event.target)) {
         return;
       }
       event.preventDefault();

@@ -241,6 +241,13 @@ function AiSkeleton() {
           <SelectSkeleton id="settings-skeleton-ai-thinking" />
         </div>
       </div>
+      <div id="settings-skeleton-ai-security-review" className="mt-4 rounded-md border border-zinc-800 px-3 pb-3">
+        <LineBone id="settings-skeleton-ai-security-title" text="AI Security Review" className="mb-2" textClassName="text-sm" width="w-32" />
+        <div id="settings-skeleton-ai-security-options" className="grid grid-cols-2 gap-2">
+          <SelectSkeleton id="settings-skeleton-ai-security-model" />
+          <SelectSkeleton id="settings-skeleton-ai-security-thinking" />
+        </div>
+      </div>
       <div id="settings-skeleton-ai-prompts" className="mt-4">
         <LineBone id="settings-skeleton-ai-prompts-label" text="AI prompts" className="mb-1" textClassName="text-xs" width="w-20" />
         <div id="settings-skeleton-ai-prompt-tabs" className="flex overflow-hidden rounded-md border border-zinc-700">

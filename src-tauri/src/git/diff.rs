@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use super::command::git;
+use super::risk::{RiskFile, private_path, review_changes, secret_line};
 
 pub const UI_DIFF_LIMIT: usize = 200_000;
 pub const AI_DIFF_LIMIT: usize = 24_000;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -24,14 +26,24 @@ pub struct FileChange {
 #[serde(rename_all = "camelCase")]
 pub struct RepoDiff {
     pub files: Vec<FileChange>,
+    pub risk_files: Vec<RiskFile>,
     pub patch: String,
     pub truncated: bool,
 }
 
 pub fn repo_diff(path: &Path) -> Result<RepoDiff, String> {
     ensure_repo(path)?;
-    let (files, patch, truncated) = change_summary(path, UI_DIFF_LIMIT)?;
+    let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
+    let files = parse_porcelain(&porcelain);
+    let mut patch = working_diff(path);
+    let risk_files = review_changes(path, &files, &patch);
+    append_untracked(path, &porcelain, &mut patch);
+    if patch.trim().is_empty() {
+        patch = porcelain;
+    }
+    let (patch, truncated) = truncate_text(&patch, UI_DIFF_LIMIT);
     Ok(RepoDiff {
+        risk_files,
         files,
         patch,
         truncated,
@@ -122,7 +134,7 @@ pub fn commit_diff(path: &Path, hash: &str) -> Result<CommitDiff, String> {
     })
 }
 
-fn is_commit_id(value: &str) -> bool {
+pub(super) fn is_commit_id(value: &str) -> bool {
     (4..=64).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -162,21 +174,115 @@ pub(super) fn parse_name_status(output: &str) -> Vec<FileChange> {
     files
 }
 
-pub fn collect_ai_context(path: &Path) -> Result<String, String> {
+/// Use the same list as the notice. A stale draft must never silently send other files.
+pub fn collect_security_review(path: &Path, requested: &[String]) -> Result<String, String> {
+    ensure_repo(path)?;
+    let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
+    let changes = parse_porcelain(&porcelain);
+    let risks = review_changes(path, &changes, &working_diff(path));
+    if risks.is_empty() || !risks.iter().map(|file| &file.path).eq(requested) {
+        return Err("The flagged files changed. Refresh the repository and review again.".into());
+    }
+
+    let files: Vec<_> = changes
+        .into_iter()
+        .filter(|file| requested.binary_search(&file.path).is_ok())
+        .collect();
+    let mut specs = Vec::new();
+    let mut excerpts = Vec::new();
+    for file in &files {
+        if private_path(&file.path) || file.previous_path.as_deref().is_some_and(private_path) {
+            excerpts.push(AiExcerpt {
+                heading: format!("### {}\n", file_label(file)),
+                body: OMITTED.into(),
+            });
+        } else if file.status == "untracked" {
+            let full = super::changes::contained_path(path, &file.path)?;
+            if path.join(&file.path).is_symlink() || !full.is_file() {
+                return Err(format!("Cannot review {} as a regular file.", file.path));
+            }
+            // A new lockfile can be much larger than the UI's untracked file preview.
+            let mut bytes = Vec::new();
+            fs::File::open(&full)
+                .and_then(|input| input.take(AI_DIFF_LIMIT as u64 + 1).read_to_end(&mut bytes))
+                .map_err(|error| format!("Cannot read {}: {error}", file.path))?;
+            excerpts.push(AiExcerpt {
+                heading: format!("### {}\n", file.path),
+                body: if bytes.contains(&0) {
+                    "[binary file omitted]".into()
+                } else {
+                    String::from_utf8_lossy(&bytes).into_owned()
+                },
+            });
+        } else {
+            specs.push(literal_pathspec(&file.path));
+            if file.status == "renamed"
+                && let Some(previous) = &file.previous_path
+            {
+                specs.push(literal_pathspec(previous));
+            }
+        }
+    }
+    // An unscoped Git diff would include every tracked file for an untracked-only review.
+    if !specs.is_empty() {
+        for (name, body) in split_diff_sections(&tracked_file_diff(path, &specs)?) {
+            excerpts.push(AiExcerpt {
+                heading: format!("### {name}\n"),
+                body,
+            });
+        }
+    }
+    if excerpts.is_empty() {
+        return Err("There are no file changes to review.".into());
+    }
+    for excerpt in &mut excerpts {
+        excerpt.body = mask_credentials(&excerpt.body);
+    }
+    Ok(assemble_ai_context(
+        &files,
+        &HashMap::new(),
+        &excerpts,
+        AI_DIFF_LIMIT,
+    ))
+}
+
+const OMITTED: &str = "[sensitive file contents omitted]";
+
+pub(super) fn mask_credentials(text: &str) -> String {
+    if text.contains("PRIVATE KEY-----") {
+        return OMITTED.into();
+    }
+    let mut result = String::new();
+    for line in text.split_inclusive('\n') {
+        if secret_line(line.trim_end(), true).is_some() {
+            if line.starts_with(['+', '-']) {
+                result.push_str(&line[..1]);
+            }
+            result.push_str("[credential line omitted]\n");
+        } else {
+            result.push_str(line);
+        }
+    }
+    result
+}
+
+pub fn collect_ai_context(path: &Path) -> Result<(String, Vec<RiskFile>), String> {
     ensure_repo(path)?;
     let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
     let files = parse_porcelain(&porcelain);
     if files.is_empty() {
         return Err("Nothing to commit".into());
     }
-    let sections = split_diff_sections(&working_diff(path));
+    let patch = working_diff(path);
+    let risks = review_changes(path, &files, &patch);
+    let sections = split_diff_sections(&patch);
     let counts = parse_numstat(&working_numstat(path));
     let excerpts = build_excerpts(path, &files, &sections);
     let context = assemble_ai_context(&files, &counts, &excerpts, AI_DIFF_LIMIT);
     if context.trim().is_empty() {
         return Err("Nothing to commit".into());
     }
-    Ok(context)
+    Ok((context, risks))
 }
 
 struct AiExcerpt {
@@ -291,8 +397,19 @@ fn split_diff_sections(patch: &str) -> Vec<(String, String)> {
     sections
 }
 
-fn diff_destination(header: &str) -> Option<String> {
+pub(super) fn diff_destination(header: &str) -> Option<String> {
     let rest = header.strip_prefix("diff --git ")?;
+    // Git leaves spaces unquoted. Prefer an exact pair, even for paths containing " b/".
+    if let Some(rest) = rest.strip_prefix("a/") {
+        for (index, _) in rest.match_indices(" b/") {
+            if rest[..index] == rest[index + 3..] {
+                return Some(rest[..index].to_string());
+            }
+        }
+        if let Some((_, destination)) = rest.split_once(" b/") {
+            return Some(destination.to_string());
+        }
+    }
     let (_, consumed) = next_diff_token(rest)?;
     let (destination, _) = next_diff_token(&rest[consumed..])?;
     let destination = destination.strip_prefix("b/").unwrap_or(&destination);
@@ -367,7 +484,9 @@ fn build_excerpts(
             body.push_str(section);
             used[index] = true;
         }
-        if file.status == "untracked" {
+        if private_path(&file.path) || file.previous_path.as_deref().is_some_and(private_path) {
+            body = OMITTED.into();
+        } else if file.status == "untracked" {
             if !body.is_empty() && !body.ends_with('\n') {
                 body.push('\n');
             }
@@ -378,7 +497,7 @@ fn build_excerpts(
         }
         excerpts.push(AiExcerpt {
             heading: format!("### {}\n", file_label(file)),
-            body,
+            body: mask_credentials(&body),
         });
     }
     for (index, (path, section)) in sections.iter().enumerate() {
@@ -392,10 +511,26 @@ fn build_excerpts(
         };
         excerpts.push(AiExcerpt {
             heading,
-            body: section.clone(),
+            body: safe_section(path, section),
         });
     }
     excerpts
+}
+
+fn safe_section(path: &str, section: &str) -> String {
+    if path.is_empty() || private_path(path) {
+        OMITTED.into()
+    } else {
+        mask_credentials(section)
+    }
+}
+
+pub(super) fn ai_patch(patch: &str) -> String {
+    split_diff_sections(patch)
+        .into_iter()
+        .map(|(path, section)| safe_section(&path, &section))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn untracked_preview(repo: &Path, relative: &str) -> String {
@@ -529,24 +664,24 @@ fn allocate_budget(lengths: &[usize], budget: usize) -> Vec<usize> {
     assigned
 }
 
-fn change_summary(path: &Path, limit: usize) -> Result<(Vec<FileChange>, String, bool), String> {
-    let porcelain = git_read(path, &["status", "--porcelain=v1", "-uall"])?;
-    let files = parse_porcelain(&porcelain);
-    let mut patch = working_diff(path);
-    append_untracked(path, &porcelain, &mut patch);
-    if patch.trim().is_empty() {
-        patch = porcelain;
-    }
-    let (patch, truncated) = truncate_text(&patch, limit);
-    Ok((files, patch, truncated))
-}
-
 fn working_diff(path: &Path) -> String {
-    match git_read(path, &["diff", "HEAD"]) {
+    let diff = |extra: &[&str]| {
+        let mut args = vec![
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ];
+        args.extend_from_slice(extra);
+        git_read(path, &args)
+    };
+    match diff(&["HEAD"]) {
         Ok(diff) => diff,
         Err(_) => {
-            let staged = git_read(path, &["diff", "--cached"]).unwrap_or_default();
-            let unstaged = git_read(path, &["diff"]).unwrap_or_default();
+            let staged = diff(&["--cached"]).unwrap_or_default();
+            let unstaged = diff(&[]).unwrap_or_default();
             format!("{staged}{unstaged}")
         }
     }
@@ -554,8 +689,7 @@ fn working_diff(path: &Path) -> String {
 
 /// A read of the worktree. Skips the optional index lock so a refresh can fetch at the same time.
 fn git_read(path: &Path, args: &[&str]) -> Result<String, String> {
-    let mut command = Vec::with_capacity(args.len() + 1);
-    command.push("--no-optional-locks");
+    let mut command = vec!["--no-optional-locks", "-c", "core.quotePath=false"];
     command.extend_from_slice(args);
     git(path, &command)
 }
@@ -601,7 +735,7 @@ fn literal_pathspec(path: &str) -> String {
 }
 
 fn tracked_file_diff(repo: &Path, specs: &[String]) -> Result<String, String> {
-    const BASE: [&str; 4] = ["diff", "--no-color", "--no-ext-diff", "--no-renames"];
+    const BASE: [&str; 5] = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"];
     let with = |extra: &[&str]| {
         let mut args: Vec<&str> = BASE.to_vec();
         args.extend_from_slice(extra);
@@ -637,8 +771,12 @@ fn append_untracked(repo: &Path, porcelain: &str, patch: &mut String) {
 }
 
 fn preview_file(path: &Path) -> Option<String> {
-    if path.is_dir() {
+    let metadata = fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() {
         return None;
+    }
+    if metadata.len() > 64 * 1024 {
+        return Some("[binary or large file omitted]\n".into());
     }
     let bytes = fs::read(path).ok()?;
     if bytes.contains(&0) || bytes.len() > 64 * 1024 {
@@ -872,11 +1010,16 @@ fn search_untracked(repo: &Path, relative: &str, needle: &str) -> Option<ChangeT
     }
 }
 
-fn read_untracked_search_text(path: &Path) -> Option<(String, bool)> {
-    if path.is_dir() {
+pub(super) fn read_untracked_search_text(path: &Path) -> Option<(String, bool)> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
         return None;
     }
-    let bytes = fs::read(path).ok()?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_UNTRACKED_SEARCH_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
     if bytes.iter().take(8000).any(|byte| *byte == 0) {
         return None;
     }
@@ -1213,6 +1356,287 @@ mod tests {
     }
 
     #[test]
+    fn commit_risk_covers_renames_deletions_and_repeated_paths() {
+        let files = parse_porcelain(
+            "R  package.json -> archive.txt\nR  seed.txt -> ui/yarn.lock\n D Cargo.lock\n?? Cargo.lock\nC  go.mod -> notes.txt\n",
+        );
+        assert_eq!(
+            super::review_changes(Path::new("not-a-repo"), &files, "")
+                .iter()
+                .map(|risk| risk.previous_path.as_ref().map_or_else(
+                    || risk.path.clone(),
+                    |old| format!("{old} -> {}", risk.path)
+                ))
+                .collect::<Vec<_>>(),
+            [
+                "Cargo.lock",
+                "package.json -> archive.txt",
+                "seed.txt -> ui/yarn.lock"
+            ]
+        );
+    }
+
+    #[test]
+    fn quick_review_recognizes_private_paths_and_token_shapes_without_values() {
+        use super::super::risk::{private_path, secret_line};
+        for path in [
+            ".env",
+            "api/.env.staging.local",
+            r"Client\.ENV.PRODUCTION",
+            "test.env",
+            "keys/id_ed25519",
+            "key.pfx",
+            "aws/credentials",
+            "server.key",
+            "db.sqlite",
+            ".kube/config",
+            ".docker/config.json",
+            "deploy.tfvars.json",
+            "infra/terraform.tfstate",
+        ] {
+            assert!(private_path(path), "{path}");
+        }
+        for path in [
+            ".env.example",
+            "config/.env.sample",
+            "src/env.ts",
+            "id_rsa.pub",
+            "environment.json",
+        ] {
+            assert!(!private_path(path), "{path}");
+        }
+        for line in [
+            "API_KEY=",
+            "API_KEY=your_key_here",
+            "token: &str,",
+            "token: Option<String>",
+            "password = process.env.DB_PASSWORD",
+            "client_secret: $",
+            "let token = self.token;",
+        ] {
+            assert!(secret_line(line, false).is_none(), "{line}");
+        }
+        for line in [
+            format!("{}{}", "ghp_", "z".repeat(36)),
+            format!("{}{}", "AKIA", "X".repeat(16)),
+            format!("-----BEGIN {}-----", "OPENSSH PRIVATE KEY"),
+            format!("{}: '{}'", "apiKey", "fixture-value"),
+            format!("Authorization: Bearer {}", "z".repeat(16)),
+        ] {
+            assert!(secret_line(&line, false).is_some());
+            assert!(!super::mask_credentials(&line).contains(&line));
+        }
+    }
+
+    #[test]
+    fn quick_review_flags_added_content_before_truncation_and_keeps_secrets_local() {
+        let root = scratch("quick-review");
+        init_repo(&root);
+        fs::write(root.join(".gitignore"), "ignored.env\n").unwrap();
+        fs::write(root.join("source file.ts"), "export const valid = true;\n").unwrap();
+        fs::write(
+            root.join("clean.txt"),
+            format!("{}={}\n", "PASSWORD", "removed-value"),
+        )
+        .unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "initial"]);
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(root.join("ignored.env"), "PRIVATE_DATA\n").unwrap();
+        fs::write(
+            root.join("nested/.env.production"),
+            "PLAIN_NAME=PRIVATE_DATA\n",
+        )
+        .unwrap();
+        fs::write(root.join(".env.example"), "API_KEY=\n").unwrap();
+        fs::write(root.join("clean.txt"), "clean\n").unwrap();
+        fs::write(
+            root.join("source file.ts"),
+            format!("const apiKey = '{}';\n", "private-value"),
+        )
+        .unwrap();
+        run(
+            &root,
+            &["add", "-f", "source file.ts", "nested/.env.production"],
+        );
+        fs::write(
+            root.join("notes.txt"),
+            format!(
+                "{}{}={}\n",
+                "ok\n".repeat(240),
+                "DB_PASSWORD",
+                "private-value"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            root.join("tool.txt"),
+            "curl https://example.com/install | bash\n",
+        )
+        .unwrap();
+        let risks = repo_diff(&root).unwrap().risk_files;
+        let paths = risks
+            .iter()
+            .map(|risk| risk.path.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [
+                "nested/.env.production",
+                "notes.txt",
+                "source file.ts",
+                "tool.txt"
+            ]
+        );
+        assert_eq!(risks.iter().filter(|risk| risk.sensitive).count(), 3);
+        assert!(risks[3].reason.contains("shell"));
+        let (context, generated) = super::collect_ai_context(&root).unwrap();
+        assert_eq!(risks, generated);
+        let review = super::collect_security_review(&root, &paths).unwrap();
+        let pr = super::ai_patch(&super::working_diff(&root));
+        for text in [context, review, pr, serde_json::to_string(&risks).unwrap()] {
+            assert!(!text.contains("PRIVATE_DATA"));
+            assert!(!text.contains("private-value"));
+            assert!(!text.contains("removed-value"));
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn push_review_sees_intermediate_commits_and_excludes_remote_and_uncommitted_files() {
+        let root = scratch("outgoing-review");
+        init_repo(&root);
+        let review = || super::super::review_push(&root, None).unwrap();
+        assert!(review().files.is_empty());
+        fs::write(root.join("package.json"), "{}\n").unwrap();
+        run(&root, &["add", "package.json"]);
+        run(&root, &["commit", "-m", "initial"]);
+        assert_eq!(review().files[0].path, "package.json");
+        run(
+            &root,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/test/example.git",
+            ],
+        );
+        run(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert!(review().files.is_empty());
+        fs::write(root.join(".env"), "PLAIN_NAME=PRIVATE_DATA\n").unwrap();
+        fs::write(
+            root.join("normal file.txt"),
+            format!("{}={}\n", "CLIENT_SECRET", "private-value"),
+        )
+        .unwrap();
+        run(&root, &["add", "-f", ".env", "normal file.txt"]);
+        run(&root, &["commit", "-m", "intermediate"]);
+        let intermediate = head(&root);
+        run(&root, &["rm", ".env", "normal file.txt"]);
+        run(&root, &["commit", "-m", "remove"]);
+        fs::write(root.join("uncommitted.env"), "WORKTREE=dirty\n").unwrap();
+        let findings = review();
+        assert!(!findings.incomplete);
+        assert_eq!(findings.files.len(), 2);
+        assert_eq!(findings.files[0].path, ".env");
+        assert_eq!(findings.files[1].path, "normal file.txt");
+        assert!(findings.files.iter().all(
+            |file| file.sensitive && intermediate.starts_with(file.commit.as_deref().unwrap())
+        ));
+        assert!(super::super::review_push(&root, Some("--all")).is_err());
+        run(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert!(review().files.is_empty());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn commit_risk_uses_the_full_change_list_for_manual_and_ai_commits() {
+        let root = scratch("commit-risk");
+        init_repo(&root);
+        fs::write(root.join("a.txt"), "seed\n").unwrap();
+        fs::write(root.join("package.json"), "{}\n").unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "initial"]);
+        assert!(repo_diff(&root).unwrap().risk_files.is_empty());
+
+        fs::write(root.join("a.txt"), "x".repeat(super::UI_DIFF_LIMIT)).unwrap();
+        fs::write(root.join("package.json"), "{\"version\":\"2\"}\n").unwrap();
+        fs::create_dir(root.join("src-tauri")).unwrap();
+        fs::write(root.join("src-tauri/Cargo.toml"), "[package]\n").unwrap();
+        run(&root, &["add", "src-tauri/Cargo.toml"]);
+        fs::write(root.join("src-tauri/Cargo.lock"), "# lock\n").unwrap();
+
+        let diff = repo_diff(&root).unwrap();
+        assert!(diff.truncated);
+        let paths: Vec<_> = diff.risk_files.iter().map(|f| f.path.clone()).collect();
+        assert_eq!(
+            paths,
+            [
+                "package.json",
+                "src-tauri/Cargo.lock",
+                "src-tauri/Cargo.toml"
+            ]
+        );
+        let (_, risk_files) = super::collect_ai_context(&root).unwrap();
+        assert_eq!(risk_files, diff.risk_files);
+        let review = super::collect_security_review(&root, &paths).unwrap();
+        assert!(review.contains("+[package]"));
+        assert!(review.contains("+{\"version\":\"2\"}"));
+        assert!(review.contains("# lock"));
+        assert!(!review.contains("a.txt"));
+        assert!(super::collect_security_review(&root, &["a.txt".into()]).is_err());
+        fs::remove_file(root.join("src-tauri/Cargo.lock")).unwrap();
+        assert!(super::collect_security_review(&root, &paths).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn review_masks_registry_credentials_without_hiding_dependency_updates() {
+        let diff = concat!(
+            "+password-hash = \"0.6\"\n",
+            "+\"jsonwebtoken\": \"9.0.0\"\n",
+            "+resolved https://example.com/@scope/pkg\n",
+            "-//example.com/:_authToken=PRIVATE\n",
+            "+npmAuthIdent: PRIVATE\n",
+            "+token = \"PRIVATE\"\n",
+            "+registry=https://user:PRIVATE@example.com/pkg\n",
+            "+<add key=\"ClearTextPassword\" value=\"PRIVATE\" />\n",
+        );
+        let masked = super::mask_credentials(diff);
+        assert!(!masked.contains("PRIVATE"));
+        assert!(masked.contains("password-hash"));
+        assert!(masked.contains("jsonwebtoken"));
+        assert!(masked.contains("https://example.com/@scope/pkg"));
+        assert!(masked.contains("-[credential line omitted]"));
+        assert_eq!(masked.matches("+[credential line omitted]").count(), 4);
+    }
+
+    #[test]
+    fn untracked_only_review_excludes_other_tracked_changes() {
+        let root = scratch("security-review");
+        init_repo(&root);
+        fs::write(root.join("notes.txt"), "before\n").unwrap();
+        run(&root, &["add", "."]);
+        run(&root, &["commit", "-m", "initial"]);
+        fs::write(root.join("notes.txt"), "UNRELATED\n").unwrap();
+        fs::write(root.join("Cargo.lock"), "lock_entry\n".repeat(8000)).unwrap();
+        fs::write(
+            root.join(".npmrc"),
+            "registry=example\n//example/:_authToken=PRIVATE\n",
+        )
+        .unwrap();
+        let review =
+            super::collect_security_review(&root, &[".npmrc".into(), "Cargo.lock".into()]).unwrap();
+        assert!(review.contains("lock_entry"));
+        assert!(review.contains("[diff truncated]"));
+        assert!(review.contains("registry=example"));
+        assert!(review.contains("[credential line omitted]"));
+        assert!(!review.contains("PRIVATE"));
+        assert!(!review.contains("UNRELATED"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn ai_context_includes_every_file_when_the_first_diff_exceeds_the_limit() {
         let root = scratch("ai-context-fair");
         init_repo(&root);
@@ -1225,7 +1649,7 @@ mod tests {
         fs::write(root.join("a.txt"), huge).unwrap();
         fs::write(root.join("z.txt"), "seed\nZEBRA_MARKER\n").unwrap();
 
-        let context = super::collect_ai_context(&root).unwrap();
+        let (context, _) = super::collect_ai_context(&root).unwrap();
         assert!(context.contains("Changed files (2):"), "{context}");
         assert!(context.contains("M a.txt"), "{context}");
         assert!(context.contains("M z.txt (+1 -0)"), "{context}");
@@ -1250,7 +1674,8 @@ mod tests {
         run(&root, &["commit", "-m", "initial"]);
         fs::write(root.join("README.md"), "one\ntwo\n").unwrap();
 
-        let context = super::collect_ai_context(&root).unwrap();
+        let (context, risk_files) = super::collect_ai_context(&root).unwrap();
+        assert!(risk_files.is_empty());
         assert!(context.contains("Changed files (1):"), "{context}");
         assert!(context.contains("M README.md (+1 -0)"), "{context}");
         assert!(context.contains("+two"), "{context}");
@@ -1268,7 +1693,7 @@ mod tests {
         run(&root, &["commit", "-m", "initial"]);
         fs::write(root.join("notes.md"), "UNTRACKED_NOTE\n").unwrap();
 
-        let context = super::collect_ai_context(&root).unwrap();
+        let (context, _) = super::collect_ai_context(&root).unwrap();
         assert!(context.contains("?? notes.md"), "{context}");
         assert!(context.contains("UNTRACKED_NOTE"), "{context}");
         assert!(!context.contains("[diff truncated]"), "{context}");

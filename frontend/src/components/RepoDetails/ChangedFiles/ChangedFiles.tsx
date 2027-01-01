@@ -77,6 +77,8 @@ type ChangedFilesProps = {
   repoPath: string;
   files: FileChange[];
   selectedPath: string | null;
+  focusPath: string | null;
+  onFocusHandled: () => void;
   busy: boolean;
   handlers: ChangeFileHandlers;
   menuEditors: readonly EditorId[];
@@ -154,6 +156,8 @@ export function ChangedFiles({
   repoPath,
   files,
   selectedPath,
+  focusPath,
+  onFocusHandled,
   busy,
   handlers,
   menuEditors,
@@ -262,6 +266,33 @@ export function ChangedFiles({
     setSelectedPaths([]);
     anchorRef.current = null;
   }, [repoPath]);
+
+  useEffect(() => {
+    if (!focusPath) return;
+    const file = files.find((item) => item.path === focusPath);
+    if (!file) {
+      handlers.reportError(`${focusPath} is no longer in the changed files.`);
+      onFocusHandled();
+      return;
+    }
+    if (!changesOpen) setChangesOpen(true);
+    if (textError || !visibleFiles.includes(file)) {
+      setQuery("");
+      setStatusFilters([]);
+      setTextError(null);
+      return;
+    }
+    if (!changesOpen) return;
+
+    anchorRef.current = file.path;
+    setSelectedPaths([file.path]);
+    onShowFile();
+    onSelect(file.path);
+    const row = document.getElementById(domId("changed-file", `${file.status}-${file.path}`));
+    row?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+    onFocusHandled();
+  }, [focusPath, files, visibleFiles, changesOpen, textError, handlers, onShowFile, onSelect, onFocusHandled]);
 
   useEffect(() => {
     if (searchMode !== "text" || !searchQuery) {

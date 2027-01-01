@@ -1,8 +1,9 @@
 import { open as openFolder } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
-import type { GistPublishOptions } from "../../../../types/git";
+import type { GistPublishOptions, PushReview } from "../../../../types/git";
 import { messageOf, pickedFolderPath } from "../../lib/tree";
 import { Button } from "../Button";
+import { PushRiskNotice } from "../PushRiskNotice";
 import { RepoTypeSelector } from "./RepoTypeSelector";
 import { Dialog } from "./Dialog";
 
@@ -17,7 +18,7 @@ const VISIBILITY: { secret: boolean; label: string; hint: string }[] = [
 type CreateGistDialogProps = {
   onClose: () => void;
   onSwitch: () => void;
-  onCreate: (path: string, options: GistPublishOptions) => Promise<void>;
+  onCreate: (path: string, options: GistPublishOptions, reviewed: PushReview | null) => Promise<PushReview | null>;
 };
 
 export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDialogProps) {
@@ -26,6 +27,7 @@ export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDial
   const [secret, setSecret] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  const [review, setReview] = useState<PushReview | null>(null);
 
   const requestClose = () => {
     if (creating) {
@@ -45,6 +47,7 @@ export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDial
       });
       const path = pickedFolderPath(picked);
       if (path) {
+        setReview(null);
         setFolder(path);
       }
     } catch (caught) {
@@ -65,8 +68,13 @@ export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDial
     setCreating(true);
     setError(null);
     try {
-      await onCreate(path, { description: description.trim(), secret });
-      onClose();
+      const next = await onCreate(path, { description: description.trim(), secret }, review);
+      if (next) {
+        setReview(next);
+        setCreating(false);
+      } else {
+        onClose();
+      }
     } catch (caught) {
       setError(messageOf(caught));
       setCreating(false);
@@ -100,6 +108,7 @@ export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDial
             value={folder}
             onChange={(event) => {
               setFolder(event.target.value);
+              setReview(null);
               setError(null);
             }}
             autoComplete="off"
@@ -180,12 +189,15 @@ export function CreateGistDialog({ onClose, onCreate, onSwitch }: CreateGistDial
             {error}
           </p>
         ) : null}
+        {review && (
+          <PushRiskNotice id="create-gist-risk" gist review={{ checking: false, reports: [{ repo: folder.trim(), ...review }] }} />
+        )}
         <div id="create-gist-actions" className="mt-4 flex justify-end gap-2">
           <Button id="create-gist-cancel" variant="ghost" onClick={requestClose} disabled={creating}>
             <span id="create-gist-cancel-label">Cancel</span>
           </Button>
           <Button id="create-gist-submit" variant="primary" type="submit" disabled={creating || folder.trim().length === 0}>
-            <span id="create-gist-submit-label">{creating ? "Creating…" : "Create gist"}</span>
+            <span id="create-gist-submit-label">{creating ? "Creating…" : review ? "Create gist anyway" : "Create gist"}</span>
           </Button>
         </div>
       </form>

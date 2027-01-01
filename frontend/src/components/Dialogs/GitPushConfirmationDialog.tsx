@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { BatchProgress } from "../../../../types/git";
+import { usePushReview } from "../../lib/use-push-review";
 import { Button } from "../Button";
+import { PushRiskNotice } from "../PushRiskNotice";
 import { Dialog } from "./Dialog";
 import { GitSyncProgress } from "./GitSyncProgress";
 
@@ -39,13 +41,14 @@ export function GitPushConfirmationDialog({
   const running = phase === "running";
   const entries = logs.filter((entry) => entry.action === "push");
   const count = pushPaths?.length ?? 0;
+  const review = usePushReview(open && phase === "confirm" ? pushPaths : []);
 
   useEffect(() => {
     onPhaseChange?.(phase);
   }, [onPhaseChange, phase]);
 
   async function confirm() {
-    if (startedRef.current) {
+    if (startedRef.current || review.checking) {
       return;
     }
     startedRef.current = true;
@@ -79,11 +82,14 @@ export function GitPushConfirmationDialog({
       onEnter={running || phase === "done" ? onHide : () => void confirm()}
     >
       {phase === "confirm" ? (
-        <p id="push-confirm-copy" className="text-sm text-zinc-300">
-          Push {count} repositories to GitHub. Repos with nothing to push are skipped. A repository with no remote is created as a
-          private GitHub repo if your account has permission. Local-only repositories are skipped. GitHub gists are pushed
-          with other GitHub remotes. Remotes on other hosts are skipped.
-        </p>
+        <>
+          <p id="push-confirm-copy" className="text-sm text-zinc-300">
+            Push {count} {count === 1 ? "repository" : "repositories"} to GitHub. Repos with nothing to push are skipped. A repository with no remote is created as a
+            private GitHub repo if your account has permission. Local-only repositories are skipped. GitHub gists are pushed
+            with other GitHub remotes. Remotes on other hosts are skipped.
+          </p>
+          <PushRiskNotice id="push-confirm-risk" review={review} />
+        </>
       ) : (
         <GitSyncProgress id="push-confirm-progress" label="Pushing" total={count} logs={entries} running={running} error={error} />
       )}
@@ -112,7 +118,7 @@ export function GitPushConfirmationDialog({
             <Button id="push-confirm-cancel" variant="ghost" onClick={close}>
               <span id="push-confirm-cancel-label">Cancel</span>
             </Button>
-            <Button id="push-confirm-button" variant="primary" autoFocus onClick={() => void confirm()}>
+            <Button id="push-confirm-button" variant="primary" disabled={review.checking} autoFocus onClick={() => void confirm()}>
               <span id="push-confirm-button-label">Push</span>
               <kbd id="push-confirm-shortcut" className="rounded border border-zinc-700 bg-zinc-950 px-1 font-mono text-[10px] text-zinc-500">
                 Enter

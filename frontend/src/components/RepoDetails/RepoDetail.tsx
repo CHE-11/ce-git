@@ -10,6 +10,7 @@ import { baseName, isUnpublished, messageOf } from "../../lib/tree";
 import { Badge } from "../Badge";
 import { Button } from "../Button";
 import { ChangedFiles, type ChangeFileHandlers } from "./ChangedFiles/ChangedFiles";
+import type { CommitRiskActions } from "../CommitRiskNotice";
 import { CommitBox } from "./CommitBox";
 import { PublishDialog } from "../Dialogs/PublishDialog";
 import { DiffView } from "./DiffView";
@@ -68,6 +69,9 @@ type RepoDetailProps = {
   onPush: () => void;
   onPublish: (request: PublishRequest) => Promise<void>;
   fileHandlers: ChangeFileHandlers;
+  riskActions: CommitRiskActions;
+  focusPath: string | null;
+  onFocusHandled: () => void;
   stashes: StashEntry[];
   onRestoreStash: (id: string) => void;
   onApplyStash: (id: string) => void;
@@ -130,6 +134,9 @@ export function RepoDetail({
   onPush,
   onPublish,
   fileHandlers,
+  riskActions,
+  focusPath,
+  onFocusHandled,
   stashes,
   onRestoreStash,
   onApplyStash,
@@ -565,6 +572,8 @@ export function RepoDetail({
                   repoPath={path}
                   files={files}
                   selectedPath={selectedFile?.path ?? null}
+                  focusPath={focusPath}
+                  onFocusHandled={onFocusHandled}
                   busy={busy}
                   handlers={fileHandlers}
                   menuEditors={menuEditors}
@@ -612,8 +621,11 @@ export function RepoDetail({
             )}
           </div>
           <CommitBox
+            repoPath={path}
+            riskActions={riskActions}
             message={commitMessage}
             description={commitDescription}
+            riskFiles={diff?.riskFiles ?? []}
             prompts={commitPrompts}
             selectedPrompt={selectedPrompt}
             dirty={(status?.dirty ?? false) || files.length > 0}

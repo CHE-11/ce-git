@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AiPrompts, OpenAiModel, ThinkingMode } from "../../../../../types/git";
+import type { AiPrompts, OpenAiModel, SecurityReviewSettings, ThinkingMode } from "../../../../../types/git";
+import { cn } from "../../../lib/cn";
 import { Button } from "../../Button";
 
 const THINKING_MODES: { id: ThinkingMode; label: string }[] = [
@@ -20,6 +21,8 @@ type AISettingsTabProps = {
   apiKey: string;
   model: string;
   thinking: ThinkingMode;
+  securityReview: SecurityReviewSettings;
+  onSecurityReviewChange: (settings: SecurityReviewSettings) => void;
   prompts: AiPrompts;
   promptTab: number;
   models: OpenAiModel[];
@@ -40,6 +43,8 @@ export function AISettingsTab({
   apiKey,
   model,
   thinking,
+  securityReview,
+  onSecurityReviewChange,
   prompts,
   promptTab,
   models,
@@ -112,6 +117,44 @@ export function AISettingsTab({
             </select>
           </div>
         </div>
+        <fieldset id="ai-security-review" className="mt-4 min-w-0 rounded-md border border-zinc-800 px-3 pb-3">
+          <legend id="ai-security-review-title" className="px-1 text-sm font-medium text-zinc-200">AI Security Review</legend>
+          <div id="ai-security-review-options" className="grid grid-cols-2 gap-2">
+            <div id="ai-security-model-column" className="min-w-0">
+              <label id="ai-security-model-label" htmlFor="ai-security-model-select" className="mt-2 mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+                Model
+              </label>
+              <ModelSelect
+                id="ai-security-model"
+                models={models}
+                model={securityReview.model}
+                defaultLabel={model ? `Default (${model})` : "Use default model"}
+                loading={loadingModels}
+                disabled={busy}
+                onChange={(value) => onSecurityReviewChange({ ...securityReview, model: value })}
+              />
+            </div>
+            <div id="ai-security-thinking-column" className="min-w-0">
+              <label id="ai-security-thinking-label" htmlFor="ai-security-thinking-select" className="mt-2 mb-1 block text-xs font-semibold tracking-wide text-zinc-500 uppercase">
+                Thinking
+              </label>
+              <select
+                id="ai-security-thinking-select"
+                value={securityReview.thinking}
+                disabled={busy}
+                onChange={(event) => onSecurityReviewChange({ ...securityReview, thinking: event.target.value as SecurityReviewSettings["thinking"] })}
+                className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-violet-500 disabled:opacity-50"
+              >
+                <option id="ai-security-thinking-default" value="">Default ({THINKING_MODES.find((mode) => mode.id === thinking)?.label})</option>
+                {THINKING_MODES.map((mode) => (
+                  <option id={`ai-security-thinking-${mode.id}`} key={mode.id} value={mode.id}>
+                    {mode.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </fieldset>
         <div id="ai-prompts" className="mt-4">
           <p id="ai-prompts-label" className="mb-1 text-xs font-semibold tracking-wide text-zinc-500 uppercase">
             AI prompts
@@ -157,12 +200,16 @@ export function AISettingsTab({
 }
 
 function ModelSelect({
+  id = "ai-model",
+  defaultLabel,
   models,
   model,
   loading,
   disabled,
   onChange,
 }: {
+  id?: string;
+  defaultLabel?: string;
   models: OpenAiModel[];
   model: string;
   loading: boolean;
@@ -170,17 +217,27 @@ function ModelSelect({
   onChange: (id: string) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [menuBox, setMenuBox] = useState({ top: 0, left: 0, width: 0 });
+  const [menuBox, setMenuBox] = useState({ top: 0, left: 0, width: 0, maxHeight: 256 });
   const buttonRef = useRef<HTMLButtonElement>(null);
   const selected = models.find((item) => item.id === model);
-  const unavailable = models.length === 0 || disabled;
+  const unavailable = disabled || (models.length === 0 && !(defaultLabel && model));
+  const options = defaultLabel ? [{ id: "", price: "" }, ...models] : models;
 
   const placeMenu = () => {
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) {
       return;
     }
-    setMenuBox({ top: rect.bottom + 4, left: rect.left, width: rect.width });
+    const below = window.innerHeight - rect.bottom - 12;
+    const above = rect.top - 12;
+    const upwards = below < 256 && above > below;
+    const maxHeight = Math.min(256, upwards ? above : below);
+    setMenuBox({
+      top: upwards ? rect.top - 4 - maxHeight : rect.bottom + 4,
+      left: rect.left,
+      width: rect.width,
+      maxHeight,
+    });
   };
 
   useEffect(() => {
@@ -201,7 +258,7 @@ function ModelSelect({
       if (!(target instanceof Node)) {
         return;
       }
-      if (buttonRef.current?.contains(target) || document.getElementById("ai-model-menu")?.contains(target)) {
+      if (buttonRef.current?.contains(target) || document.getElementById(`${id}-menu`)?.contains(target)) {
         return;
       }
       setMenuOpen(false);
@@ -216,12 +273,12 @@ function ModelSelect({
       window.removeEventListener("scroll", placeMenu, true);
       window.removeEventListener("mousedown", onPointer);
     };
-  }, [menuOpen]);
+  }, [id, menuOpen]);
 
   return (
-    <div id="ai-model-field">
+    <div id={`${id}-field`}>
       <button
-        id="ai-model-select"
+        id={`${id}-select`}
         ref={buttonRef}
         type="button"
         disabled={unavailable}
@@ -230,11 +287,11 @@ function ModelSelect({
         onClick={() => setMenuOpen((open) => !open)}
         className="flex w-full items-center justify-between gap-3 rounded-md border border-zinc-700 bg-zinc-950 px-3 py-2 text-left text-sm text-zinc-100 outline-none focus:border-violet-500 disabled:opacity-50"
       >
-        <span id="ai-model-select-label" className="min-w-0 truncate">
-          {selected ? selected.id : loading ? "Loading models…" : "Fetch models to choose one"}
+        <span id={`${id}-select-label`} className="min-w-0 truncate">
+          {model || defaultLabel || (loading ? "Loading models…" : "Fetch models to choose one")}
         </span>
         {selected ? (
-          <span id="ai-model-select-price" className="shrink-0 font-mono text-zinc-400">
+          <span id={`${id}-select-price`} className="shrink-0 font-mono text-zinc-400">
             {selected.price}
           </span>
         ) : null}
@@ -242,18 +299,19 @@ function ModelSelect({
       {menuOpen
         ? createPortal(
             <ul
-              id="ai-model-menu"
+              id={`${id}-menu`}
               role="listbox"
-              aria-labelledby="ai-model-label"
-              style={{ position: "fixed", top: menuBox.top, left: menuBox.left, width: menuBox.width }}
-              className="z-50 max-h-64 overflow-auto rounded-md border border-zinc-700 bg-zinc-950 py-1 shadow-xl"
+              aria-labelledby={`${id}-label`}
+              style={{ position: "fixed", ...menuBox }}
+              className="z-50 overflow-auto rounded-md border border-zinc-700 bg-zinc-950 py-1 shadow-xl"
             >
-              {models.map((item) => {
+              {options.map((item) => {
                 const active = item.id === model;
+                const optionId = `${id}-${item.id || "default"}`;
                 return (
-                  <li id={`ai-model-${item.id}-row`} key={item.id} role="presentation">
+                  <li id={`${optionId}-row`} key={item.id} role="presentation">
                     <button
-                      id={`ai-model-${item.id}`}
+                      id={optionId}
                       type="button"
                       role="option"
                       aria-selected={active}
@@ -261,14 +319,15 @@ function ModelSelect({
                         onChange(item.id);
                         setMenuOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm ${
-                        active ? "bg-violet-600/30 text-zinc-50" : "text-zinc-100 hover:bg-zinc-800"
-                      }`}
+                      className={cn(
+                        "flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm",
+                        active ? "bg-violet-600/30 text-zinc-50" : "text-zinc-100 hover:bg-zinc-800",
+                      )}
                     >
-                      <span id={`ai-model-${item.id}-name`} className="min-w-0 truncate">
-                        {item.id}
+                      <span id={`${optionId}-name`} className="min-w-0 truncate">
+                        {item.id || defaultLabel}
                       </span>
-                      <span id={`ai-model-${item.id}-price`} className="shrink-0 font-mono text-zinc-400">
+                      <span id={`${optionId}-price`} className="shrink-0 font-mono text-zinc-400">
                         {item.price}
                       </span>
                     </button>

@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BranchDeletion, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary, WorktreeRemoval } from "../../../types/git";
+import type { AiCommitDraft, AiPrompts, AiSettings, AppSettings, BatchProgress, BatchStatus, BranchDeletion, BulkStashResult, CreatedPullRequest, CreatePullRequestRequest, DirtyChoice, FileChange, GistPublishOptions, LastCommit, PublishRequest, PullRequestCounts, PushReview, RepoDiff, RepoStatus, StashEntry, StashKeepSource, TreeNode, UndoSummary, WorktreeRemoval } from "../../../types/git";
 import type { PullRequestActionResult } from "./pull-requests";
 import {
   aiSettings,
@@ -29,6 +29,7 @@ import {
   keepStashFile as keepStashFileRequest,
   publishGist,
   publishRepo,
+  reviewPush,
   deleteFolder as deleteFolderOnDisk,
   discoverRepos,
   generateCommitMessage,
@@ -176,7 +177,7 @@ function diffKey(diff: RepoDiff | null) {
   const files = diff.files
     .map((file) => `${file.path}\u0000${file.previousPath ?? ""}\u0000${file.status}\u0000${file.staged}`)
     .join("\u0001");
-  return `${diff.truncated}\u0000${diff.patch}\u0000${files}`;
+  return `${diff.truncated}\u0000${diff.patch}\u0000${files}\u0000${JSON.stringify(diff.riskFiles)}`;
 }
 
 function stashKey(stashes: readonly StashEntry[]) {
@@ -821,7 +822,7 @@ export function useWorkspace() {
     setSelectedPaths([created]);
   };
 
-  const createNewGist = async (picked: string, options: GistPublishOptions) => {
+  const createNewGist = async (picked: string, options: GistPublishOptions, reviewed: PushReview | null) => {
     const path = picked.trim();
     if (!path) {
       throw new Error("Choose a folder on disk.");
@@ -846,6 +847,13 @@ export function useWorkspace() {
       }
       if (status.github !== null) {
         throw new Error("This folder already has an origin remote.");
+      }
+      // A new gist can commit the whole folder without ever opening CommitBox.
+      const review = status.hasCommits
+        ? await reviewPush(path)
+        : { files: (await repoDiff(path)).riskFiles, incomplete: false };
+      if ((review.files.length || review.incomplete) && JSON.stringify(reviewed) !== JSON.stringify(review)) {
+        return review;
       }
       if (!status.hasCommits) {
         const message = options.description.trim() || "Create gist";
@@ -876,6 +884,7 @@ export function useWorkspace() {
       setActivePath(created);
       setBatchSelected(false);
       setSelectedPaths([created]);
+      return null;
     } catch (caught) {
       const message = messageOf(caught);
       setError(message);
@@ -2012,6 +2021,10 @@ export function useWorkspace() {
   };
 
   const startAiCommit = async (paths: string[], prompt = activePrompt()) => {
+    if (!aiOpen && drafts.length > 0) {
+      setAiOpen(true);
+      return;
+    }
     if (paths.length === 0) {
       setError("No repositories with changes.");
       return;
@@ -2026,6 +2039,7 @@ export function useWorkspace() {
         name: baseName(path),
         message: "",
         description: "",
+        riskFiles: [],
         error: null,
         include: true,
       })),
@@ -2053,7 +2067,14 @@ export function useWorkspace() {
           setDrafts((current) =>
             current.map((draft) =>
               draft.path === path
-                ? { ...draft, message: generated.subject, description: generated.description, error: null, include: true }
+                ? {
+                    ...draft,
+                    message: generated.subject,
+                    description: generated.description,
+                    riskFiles: generated.riskFiles ?? [],
+                    error: null,
+                    include: true,
+                  }
                 : draft,
             ),
           );

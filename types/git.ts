@@ -208,8 +208,22 @@ export interface RepoSearchResult {
   error: string | null;
 }
 
+export interface RiskFile {
+  path: string;
+  previousPath?: string;
+  reason: string;
+  sensitive: boolean;
+  commit?: string;
+}
+
+export interface PushReview {
+  files: RiskFile[];
+  incomplete: boolean;
+}
+
 export interface RepoDiff {
   files: FileChange[];
+  riskFiles: RiskFile[];
   patch: string;
   truncated: boolean;
 }
@@ -276,6 +290,7 @@ export type CommitVerbosity = "quick" | "descriptive";
 export interface GeneratedCommit {
   subject: string;
   description: string;
+  riskFiles?: RiskFile[];
 }
 
 export type ThinkingMode = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -288,10 +303,23 @@ export interface OpenAiModel {
 
 export type AiPrompts = [string, string, string];
 
+export interface SecurityReviewSettings {
+  /** An empty value inherits the general AI setting. */
+  model: string;
+  thinking: ThinkingMode | "";
+}
+
+export interface SecurityReview {
+  model: string;
+  thinking: ThinkingMode;
+  text: string;
+}
+
 export interface AiSettings {
   configured: boolean;
   model: string;
   thinking: ThinkingMode;
+  securityReview: SecurityReviewSettings;
   prompts: AiPrompts;
 }
 
@@ -515,6 +543,7 @@ export interface AiCommitDraft {
   name: string;
   message: string;
   description: string;
+  riskFiles: RiskFile[];
   error: string | null;
   include: boolean;
 }
@@ -598,6 +627,7 @@ export interface AppSettings {
   openInCommands: OpenInCommand[];
   model: string;
   thinking: ThinkingMode;
+  securityReview: SecurityReviewSettings;
   prompts: AiPrompts;
   /** One regular expression per line. Matching folders are hidden in the repository tree. */
   folderIgnore: string;

@@ -11,6 +11,7 @@ import type {
   SecurityCatalogItem,
   SecurityCommand,
   SecuritySeverity,
+  SecurityReviewSettings,
   ThinkingMode,
 } from "../../../../../types/git";
 import {
@@ -89,6 +90,7 @@ type SettingsSnapshot = {
   autocrlf: string;
   model: string;
   thinking: ThinkingMode;
+  securityReview: SecurityReviewSettings;
   prompts: AiPrompts;
   folderIgnore: string;
   securityDisabled: string[];
@@ -157,6 +159,7 @@ export function SettingsDialog({
   const [configured, setConfigured] = useState(false);
   const [model, setModel] = useState("");
   const [thinking, setThinking] = useState<ThinkingMode>("low");
+  const [securityReview, setSecurityReview] = useState<SecurityReviewSettings>({ model: "", thinking: "" });
   const [prompts, setPrompts] = useState<AiPrompts>(withDefaultPrompts(undefined));
   const [promptTab, setPromptTab] = useState(0);
   const [models, setModels] = useState<OpenAiModel[]>([]);
@@ -294,9 +297,11 @@ export function SettingsDialog({
         setConfigured(settings.configured);
         setModel(settings.model);
         setThinking(nextThinking);
+        setSecurityReview(settings.securityReview);
         setPrompts(nextPrompts);
         snapshot.model = settings.model;
         snapshot.thinking = nextThinking;
+        snapshot.securityReview = settings.securityReview;
         snapshot.prompts = nextPrompts;
         if (settings.configured) {
           setLoadingModels(true);
@@ -619,7 +624,7 @@ export function SettingsDialog({
     setSaving(true);
     setAiError(null);
     try {
-      await saveAiSettings({ key: key.trim(), model, thinking, prompts, clearKey: false });
+      await saveAiSettings({ key: key.trim(), model, thinking, securityReview, prompts, clearKey: false });
       setConfigured(true);
       setKey("");
       onAiSaved();
@@ -635,7 +640,7 @@ export function SettingsDialog({
     setSaving(true);
     setAiError(null);
     try {
-      await saveAiSettings({ key: "", model, thinking, prompts, clearKey: true });
+      await saveAiSettings({ key: "", model, thinking, securityReview, prompts, clearKey: true });
       setConfigured(false);
       setModels([]);
       setKey("");
@@ -665,6 +670,7 @@ export function SettingsDialog({
     apiKey: key,
     model,
     thinking,
+    securityReview,
     prompts,
     folderIgnore,
     securityDisabled,
@@ -837,6 +843,8 @@ export function SettingsDialog({
           apiKey={key}
           model={model}
           thinking={thinking}
+          securityReview={securityReview}
+          onSecurityReviewChange={setSecurityReview}
           prompts={prompts}
           promptTab={promptTab}
           models={models}
@@ -948,6 +956,7 @@ function openedSnapshot(theme: ThemeId, colorMode: ColorMode): SettingsSnapshot 
     autocrlf: "",
     model: "",
     thinking: "low",
+    securityReview: { model: "", thinking: "" },
     prompts: withDefaultPrompts(undefined),
     folderIgnore: "",
     securityDisabled: [],
@@ -985,7 +994,12 @@ function tabHasChanges(
     );
   }
   if (tab === "ai") {
-    return draft.apiKey.trim() !== "" || draft.model !== saved.model || draft.thinking !== saved.thinking || !promptsMatch(draft.prompts, saved.prompts);
+    return draft.apiKey.trim() !== "" ||
+      draft.model !== saved.model ||
+      draft.thinking !== saved.thinking ||
+      draft.securityReview.model !== saved.securityReview.model ||
+      draft.securityReview.thinking !== saved.securityReview.thinking ||
+      !promptsMatch(draft.prompts, saved.prompts);
   }
   if (tab === "security") {
     return (

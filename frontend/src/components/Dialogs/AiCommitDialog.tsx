@@ -1,12 +1,16 @@
 import type { AiCommitDraft, BatchProgress } from "../../../../types/git";
 import { domId } from "../../lib/tree";
+import { usePushReview } from "../../lib/use-push-review";
 import { Button } from "../Button";
+import { PushRiskNotice } from "../PushRiskNotice";
+import { CommitRiskNotice, type CommitRiskActions } from "../CommitRiskNotice";
 import { Dialog } from "./Dialog";
 import { GitSyncProgress } from "./GitSyncProgress";
 
 type Props = {
   open: boolean;
   drafts: AiCommitDraft[];
+  riskActions: CommitRiskActions;
   generating: boolean;
   busy: boolean;
   aiAction: "commit" | "push" | "refresh" | null;
@@ -26,6 +30,7 @@ type Props = {
 export function AiCommitDialog({
   open,
   drafts,
+  riskActions,
   generating,
   busy,
   aiAction,
@@ -41,11 +46,12 @@ export function AiCommitDialog({
   onCommit,
   onCommitAndPush,
 }: Props) {
-  const ready = drafts.some((draft) => draft.include && !draft.error && draft.message.trim().length > 0);
-  const locked = busy || generating || !ready;
+  const chosen = drafts.filter((draft) => draft.include && !draft.error && draft.message.trim().length > 0);
+  const locked = busy || generating || chosen.length === 0;
   const showingPush = pushPhase === "running" || pushPhase === "done";
   const pushing = pushPhase === "running";
   const pushLogs = logs.filter((entry) => entry.action === "push");
+  const review = usePushReview(open && !showingPush && !generating ? chosen.map((draft) => draft.path) : []);
 
   function close() {
     if (pushing) {
@@ -104,11 +110,13 @@ export function AiCommitDialog({
                   </p>
                 ) : (
                   <div id={domId("ai-draft-fields", draft.path)} className="flex flex-col gap-2">
+                    <CommitRiskNotice id={domId("ai-draft-risk", draft.path)} repo={draft.path} files={draft.riskFiles} actions={riskActions} busy={busy} />
                     <label id={domId("ai-draft-message-label", draft.path)} htmlFor={domId("ai-draft-message", draft.path)} className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">
                       Commit message
                     </label>
                     <textarea
                       id={domId("ai-draft-message", draft.path)}
+                      aria-describedby={draft.riskFiles.length ? `${domId("ai-draft-risk", draft.path)}-content` : undefined}
                       value={draft.message}
                       onChange={(event) => onChange(draft.path, { message: event.target.value })}
                       rows={2}
@@ -129,6 +137,7 @@ export function AiCommitDialog({
               </article>
             ))}
           </div>
+          <PushRiskNotice id="ai-review-push-risk" review={review} />
           {error ? (
             <p id="ai-review-error" className="mt-3 text-sm text-red-400">
               {error}
@@ -166,7 +175,7 @@ export function AiCommitDialog({
             <Button id="ai-review-commit" variant="primary" onClick={onCommit} disabled={locked} className="bg-emerald-600 hover:bg-emerald-500">
               <span id="ai-review-commit-label">{aiAction === "commit" ? "Committing…" : "Commit All"}</span>
             </Button>
-            <Button id="ai-review-commit-push" variant="primary" onClick={onCommitAndPush} disabled={locked} className="bg-emerald-600 hover:bg-emerald-500">
+            <Button id="ai-review-commit-push" variant="primary" onClick={onCommitAndPush} disabled={locked || review.checking} className="bg-emerald-600 hover:bg-emerald-500">
               <span id="ai-review-commit-push-label">
                 {aiAction === "refresh" ? "Refreshing…" : aiAction === "push" ? "Committing and pushing…" : "Commit All and Push"}
               </span>

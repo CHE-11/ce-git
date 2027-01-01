@@ -10,6 +10,7 @@ mod github;
 mod graph;
 mod history;
 mod pull_request;
+mod risk;
 mod search;
 mod settings;
 mod stash;
@@ -81,8 +82,8 @@ pub fn clone_repo(url: &str, destination: &std::path::Path) -> Result<(), String
 }
 pub use commit::commit_repo;
 pub use diff::{
-    ChangeTextSearch, CommitDiff, FileChange, FilePatch, RepoDiff, collect_ai_context, commit_diff,
-    file_diff, repo_diff, search_change_text,
+    ChangeTextSearch, CommitDiff, FileChange, FilePatch, RepoDiff, collect_ai_context,
+    collect_security_review, commit_diff, file_diff, repo_diff, search_change_text,
 };
 pub use discover::{TreeNode, discover};
 pub use github::{GithubGists, GithubRepos};
@@ -102,6 +103,7 @@ pub use pull_request::{
     merge_pull_request, pull_request_counts, pull_request_detail, review_pull_request,
     set_pull_request_draft, update_pull_request,
 };
+pub use risk::{PushReview, RiskFile, review_push};
 pub use search::{RepoSearchResult, search_repos};
 pub use settings::{GitSettings, read_git_settings, save_git_settings};
 pub use stash::{

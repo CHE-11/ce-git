@@ -122,7 +122,7 @@ fn openai_configured(app: tauri::AppHandle) -> bool {
 }
 
 #[tauri::command]
-fn ai_settings(app: tauri::AppHandle) -> ai::AiSettings {
+fn ai_settings(app: tauri::AppHandle) -> Result<ai::AiSettings, String> {
     ai::ai_settings(&app)
 }
 
@@ -132,10 +132,11 @@ fn save_ai_settings(
     key: String,
     model: String,
     thinking: String,
+    security_review: app_settings::SecurityReviewSettings,
     prompts: Vec<String>,
     clear_key: bool,
 ) -> Result<(), String> {
-    ai::save_ai_settings(&app, key, model, thinking, prompts, clear_key)
+    ai::save_ai_settings(&app, key, model, thinking, security_review, prompts, clear_key)
 }
 
 #[tauri::command]
@@ -163,6 +164,11 @@ async fn repo_statuses(paths: Vec<String>, fetch: Option<bool>) -> Result<Vec<Re
 #[tauri::command]
 async fn repo_diff(path: String) -> Result<RepoDiff, String> {
     spawn_git(move || read_repo_diff(Path::new(&path))).await?
+}
+
+#[tauri::command]
+async fn review_push(path: String, head: Option<String>) -> Result<git::PushReview, String> {
+    spawn_git(move || git::review_push(Path::new(&path), head.as_deref())).await?
 }
 
 #[tauri::command]
@@ -316,6 +322,15 @@ async fn generate_commit_message(
     prompt: String,
 ) -> Result<ai::GeneratedCommit, String> {
     ai::generate_commit_message(app, path, prompt).await
+}
+
+#[tauri::command]
+async fn review_security_changes(
+    app: tauri::AppHandle,
+    path: String,
+    files: Vec<String>,
+) -> Result<ai::SecurityReview, String> {
+    ai::review_security_changes(app, path, files).await
 }
 
 #[tauri::command]
@@ -1140,6 +1155,7 @@ pub fn run() {
             discover_repos,
             repo_statuses,
             repo_diff,
+            review_push,
             file_diff,
             search_change_text,
             repo_graph,
@@ -1153,6 +1169,7 @@ pub fn run() {
             remove_worktree,
             search_repos,
             generate_commit_message,
+            review_security_changes,
             batch_pull,
             batch_push,
             batch_commit,

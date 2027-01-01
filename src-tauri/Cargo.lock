@@ -475,7 +475,7 @@ dependencies = [
 
 [[package]]
 name = "ce-git"
-version = "1.0.112"
+version = "1.0.114"
 dependencies = [
  "base64 0.22.1",
  "drag",

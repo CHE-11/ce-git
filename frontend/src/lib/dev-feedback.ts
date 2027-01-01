@@ -25,6 +25,7 @@ export type DevDialogs = {
   explorer: string | null;
   branch: string | null;
   aiReview: boolean;
+  securityReview: "loading" | "ready" | "error" | null;
   pullConfirm: boolean;
   pushConfirm: boolean;
   clearCommits: boolean;
@@ -295,7 +296,12 @@ function workspaceSection(input: DevWorkspaceInput) {
 
 function collectUi() {
   const nodes: { id: string; tag: string; role: string | null; text: string; disabled: boolean }[] = [];
-  for (const el of document.querySelectorAll<HTMLElement>("[id]")) {
+  // Long diffs can otherwise fill the snapshot before the commit form or its dialogs.
+  const all = document.querySelectorAll<HTMLElement>("[id]");
+  const elements = all.length > UI_LIMIT
+    ? new Set([...document.querySelectorAll<HTMLElement>("#commit-box, #commit-box [id], [role=dialog][id], [role=dialog] [id]"), ...all])
+    : all;
+  for (const el of elements) {
     if (nodes.length >= UI_LIMIT) {
       break;
     }

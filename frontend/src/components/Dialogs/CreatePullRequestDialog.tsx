@@ -5,7 +5,9 @@ import { suggestedPullRequest, useBranchPreview } from "../../lib/branch-preview
 import { cn } from "../../lib/cn";
 import { generatePullRequestDescription, listBranches, openGithubUrl } from "../../lib/git-client";
 import { messageOf } from "../../lib/tree";
+import { usePushReview } from "../../lib/use-push-review";
 import { Button } from "../Button";
+import { PushRiskNotice } from "../PushRiskNotice";
 import { PullRequestMarkdown } from "../PullRequests/PullRequestMarkdown";
 import { Dialog } from "./Dialog";
 
@@ -55,8 +57,9 @@ export function CreatePullRequestDialog({ repoPath, status, initialPreview, prom
   const title = editedTitle ?? suggestion?.title ?? "";
   const body = editedBody ?? suggestion?.body ?? "";
   const needsPush = target && target.remoteSha !== preview?.comparison.headSha;
+  const review = usePushReview(needsPush ? [repoPath] : [], preview?.comparison.headSha);
   const locked = working !== null;
-  const canSubmit = !locked && !!target && title.trim().length > 0;
+  const canSubmit = !locked && !review.checking && !!target && title.trim().length > 0;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -132,6 +135,7 @@ export function CreatePullRequestDialog({ repoPath, status, initialPreview, prom
             {compareError && <Button id="create-pr-retry" size="xs" onClick={reload} className="ml-2">Retry</Button>}
           </div>
         )}
+        <PushRiskNotice id="create-pr-risk" review={review} />
         <div id="create-pr-title-row" className="flex flex-col gap-1">
           <div id="create-pr-title-head" className="flex items-center justify-between">
             <label id="create-pr-title-label" htmlFor="create-pr-title" className="text-xs font-semibold tracking-wide text-zinc-500 uppercase">

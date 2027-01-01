@@ -1530,10 +1530,20 @@ pub fn collect_pull_request_context(
     )?;
     let diff = git(
         path,
-        &["diff", "--no-ext-diff", "--no-textconv", &range, "--"],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            &range,
+            "--",
+        ],
     )?;
-    let (log, _) = truncate_text(log.trim(), AI_LOG_LIMIT);
-    let (diff, cut) = truncate_text(&diff, AI_DIFF_LIMIT);
+    let (log, _) = truncate_text(&super::diff::mask_credentials(log.trim()), AI_LOG_LIMIT);
+    let (diff, cut) = truncate_text(&super::diff::ai_patch(&diff), AI_DIFF_LIMIT);
     Ok(format!(
         "Base branch: {base}\nSource branch: {head}\n\nCommits:\n{log}\n\nChanged files:\n{}\n\nDiff{}:\n{diff}",
         stat.trim(),

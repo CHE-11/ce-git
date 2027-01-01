@@ -46,6 +46,7 @@ import type {
   PullRequestReviewEvent,
   UpdatePullRequestRequest,
   RepoBranch,
+  PushReview,
   RepoDiff,
   RepoGraph,
   RepoSearchResult,
@@ -54,6 +55,8 @@ import type {
   SecurityCatalogItem,
   SecurityCommand,
   SecurityPlan,
+  SecurityReview,
+  SecurityReviewSettings,
   SecuritySeverity,
   StashEntry,
   StashFile,
@@ -178,6 +181,7 @@ export function saveAiSettings(settings: {
   key: string;
   model: string;
   thinking: ThinkingMode;
+  securityReview: SecurityReviewSettings;
   prompts: AiPrompts;
   clearKey: boolean;
 }) {
@@ -202,6 +206,10 @@ export function repoStatuses(paths: string[], fetchRemote = false) {
 
 export function repoDiff(path: string) {
   return invoke<RepoDiff>("repo_diff", { path });
+}
+
+export function reviewPush(path: string, head?: string) {
+  return invoke<PushReview>("review_push", { path, head });
 }
 
 export function fileDiff(path: string, file: FileChange) {
@@ -261,6 +269,10 @@ export function searchRepos(request: {
 
 export function generateCommitMessage(path: string, prompt: string) {
   return invoke<GeneratedCommit>("generate_commit_message", { path, prompt });
+}
+
+export function reviewSecurityChanges(path: string, files: string[]) {
+  return invoke<SecurityReview>("review_security_changes", { path, files });
 }
 
 export function batchPull(paths: string[]) {
